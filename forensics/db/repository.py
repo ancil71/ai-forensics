@@ -65,6 +65,18 @@ class DatabaseRepository:
             if not cur.fetchone():
                 logger.info("Initializing SQLite database schema from %s at %s", SCHEMA_PATH, self.db_path)
                 conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+            else:
+                # Ensure FK lookup indexes exist on existing DBs so deletes are instant
+                conn.executescript(
+                    """
+                    CREATE INDEX IF NOT EXISTS ix_seq_event_eid ON sequence_event (event_id);
+                    CREATE INDEX IF NOT EXISTS ix_ec_event_id ON event_classification (event_id);
+                    CREATE INDEX IF NOT EXISTS ix_ec_run_id ON event_classification (run_id);
+                    CREATE INDEX IF NOT EXISTS ix_corr_event_a ON correlation_link (event_a);
+                    CREATE INDEX IF NOT EXISTS ix_corr_event_b ON correlation_link (event_b);
+                    CREATE INDEX IF NOT EXISTS ix_inc_event_eid ON incident_event (event_id);
+                    """
+                )
 
     # -------------------------------------------------------------------------
     # Sources and Ingestion

@@ -83,6 +83,8 @@ CREATE TABLE IF NOT EXISTS sequence_event (
     PRIMARY KEY (sequence_id, event_id)
 );
 
+CREATE INDEX IF NOT EXISTS ix_seq_event_eid ON sequence_event (event_id);
+
 -- ------------------------------------------------------------------
 -- Model registry (one row per trained model version)
 -- ------------------------------------------------------------------
@@ -127,6 +129,9 @@ CREATE TABLE IF NOT EXISTS event_classification (
     rule_hits_json    TEXT                 -- JSON array of fired rule IDs
 );
 
+CREATE INDEX IF NOT EXISTS ix_ec_event_id ON event_classification (event_id);
+CREATE INDEX IF NOT EXISTS ix_ec_run_id ON event_classification (run_id);
+
 -- ------------------------------------------------------------------
 -- Correlation links (Phase 7)
 -- ------------------------------------------------------------------
@@ -144,6 +149,8 @@ CREATE TABLE IF NOT EXISTS correlation_link (
 
 CREATE INDEX IF NOT EXISTS ix_corr_link_a ON correlation_link (run_id, event_a);
 CREATE INDEX IF NOT EXISTS ix_corr_link_b ON correlation_link (run_id, event_b);
+CREATE INDEX IF NOT EXISTS ix_corr_event_a ON correlation_link (event_a);
+CREATE INDEX IF NOT EXISTS ix_corr_event_b ON correlation_link (event_b);
 
 -- ------------------------------------------------------------------
 -- Incidents (probable interpretations, require human validation)
@@ -172,6 +179,8 @@ CREATE TABLE IF NOT EXISTS incident_event (
     role        TEXT,
     PRIMARY KEY (incident_id, event_id)
 );
+
+CREATE INDEX IF NOT EXISTS ix_inc_event_eid ON incident_event (event_id);
 
 CREATE TABLE IF NOT EXISTS incident_asset (
     incident_id INTEGER NOT NULL REFERENCES incident (incident_id),
