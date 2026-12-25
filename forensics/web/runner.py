@@ -324,11 +324,15 @@ def execute_case_pipeline(
                         rows,
                     )
 
-            # 4. Classify events (use mean attribution on live runs to avoid single-window spillover)
+            # 4. Classify events (use mean attribution + contextual off-hours on live 24/7 systems)
             if job_id:
                 _update_job(job_id, stage="Applying forensic & operational rules", progress=70)
             live_cfg = dict(cfg or {})
-            live_cfg["classify"] = {**live_cfg.get("classify", {}), "attribution_method": "mean"}
+            live_cfg["classify"] = {
+                **live_cfg.get("classify", {}),
+                "attribution_method": "mean",
+                "contextual_off_hours": True,
+            }
             cls_res = classify_case_events(case_id=case_id, run_id=run_id, db_repo=db_repo, config=live_cfg)
 
             # 5. Correlate flagged events

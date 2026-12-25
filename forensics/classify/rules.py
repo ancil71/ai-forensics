@@ -115,7 +115,7 @@ WINDOWS_ERROR_PATTERNS = [
 
 WINDOWS_DEFENDER_ALERT_PATTERNS = [
     re.compile(r"\[EventID=(?:1116|1117|1118|1119|5001|5007)\]", re.IGNORECASE),
-    re.compile(r"threat detected|malware|trojan|ransomware|real-time protection.*disabled", re.IGNORECASE),
+    re.compile(r"\b(?:threat detected|has detected malware|trojan detected|ransomware detected|real-time protection has been disabled)\b", re.IGNORECASE),
 ]
 
 POWERSHELL_SUSPICIOUS_PATTERNS = [
@@ -505,6 +505,15 @@ class RuleEngine:
         # Benign Look-Alike Allowlist & Maintenance Window Policy (PRD §6)
         # -------------------------------------------------------------
         self._apply_benign_lookalike_policy(event, hits, combined_text)
+
+        # In live 24/7 host/server mode, off-hours alone is informational unless paired with another signal
+        if self.config.get("classify", {}).get("contextual_off_hours", False):
+            has_other = any(not h.downgraded and h.rule_id != "OFF_HOURS_ACTIVITY" for h in hits)
+            for h in hits:
+                if h.rule_id == "OFF_HOURS_ACTIVITY" and not has_other:
+                    h.downgraded = True
+                    h.weight = 0.15
+                    h.downgrade_reason = "Routine off-hours activity on 24/7 live host without secondary indicator"
 
         return hits
 

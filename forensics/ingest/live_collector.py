@@ -62,23 +62,16 @@ def capture_windows_event_logs(
 
         ps_script = (
             "$ErrorActionPreference = 'Stop'; "
-            f"$evts = Get-WinEvent -LogName {_ps_single_quote(channel)} -MaxEvents {max_events}; "
-            "$records = $evts | ForEach-Object { "
-            "  $msg = if ($_.Message) { ($_.Message -replace '\\s+', ' ').Trim() } else { $_.ProviderName + ' Event ' + $_.Id }; "
-            "  if ($msg.Length -gt 800) { $msg = $msg.Substring(0, 800) + '...' }; "
-            "  [PSCustomObject]@{ "
-            "    timestamp = $_.TimeCreated.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); "
-            "    host = $_.MachineName; "
-            "    user = if ($_.UserId) { $_.UserId.Value } else { $null }; "
-            "    process = $_.ProviderName; "
-            "    event_id = $_.Id; "
-            "    level = if ($_.LevelDisplayName) { $_.LevelDisplayName } else { 'Information' }; "
-            "    channel = $_.LogName; "
-            "    event_type = ('WIN_' + (if ($_.LevelDisplayName) { $_.LevelDisplayName.ToUpper() } else { 'INFO' })); "
-            "    message = ('[EventID=' + $_.Id + '][' + (if ($_.LevelDisplayName) { $_.LevelDisplayName } else { 'Info' }) + '] ' + $_.ProviderName + ': ' + $msg) "
-            "  } "
-            "}; "
-            "$records | Sort-Object timestamp | ForEach-Object { $_ | ConvertTo-Json -Compress }"
+            f"Get-WinEvent -LogName {_ps_single_quote(channel)} -MaxEvents {max_events} | "
+            "Select-Object "
+            "@{N='ts';E={$_.TimeCreated.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')}}, "
+            "@{N='id';E={$_.Id}}, "
+            "@{N='lvl';E={$_.LevelDisplayName}}, "
+            "@{N='prov';E={$_.ProviderName}}, "
+            "@{N='host';E={$_.MachineName}}, "
+            "@{N='usr';E={if($_.UserId){$_.UserId.Value}else{$null}}}, "
+            "@{N='msg';E={$_.Message}} | "
+            "ConvertTo-Json -Compress"
         )
 
         proc = subprocess.run(
@@ -96,7 +89,37 @@ def capture_windows_event_logs(
             skipped_channels.append({"channel": channel, "reason": err_txt})
             continue
 
-        lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip().startswith("{")]
+        raw_json = proc.stdout.strip()
+        if not raw_json:
+            skipped_channels.append({"channel": channel, "reason": "No events returned"})
+            continue
+
+        parsed = json.loads(raw_json)
+        if isinstance(parsed, dict):
+            parsed = [parsed]
+
+        records: List[Dict[str, Any]] = []
+        for item in parsed:
+            level = str(item.get("lvl") or "Information")
+            prov = str(item.get("prov") or "Windows")
+            ev_id = item.get("id")
+            raw_msg = " ".join(str(item.get("msg") or f"{prov} Event {ev_id}").split())
+            if len(raw_msg) > 800:
+                raw_msg = raw_msg[:800] + "..."
+            records.append({
+                "timestamp": item.get("ts") or "",
+                "host": item.get("host"),
+                "user": item.get("usr"),
+                "process": prov,
+                "event_id": ev_id,
+                "level": level,
+                "channel": channel,
+                "event_type": f"WIN_{level.upper()}",
+                "message": f"[EventID={ev_id}][Level={level}] {prov}: {raw_msg}",
+            })
+
+        records.sort(key=lambda r: r["timestamp"])
+        lines = [json.dumps(r, ensure_ascii=False) for r in records]
         if not lines:
             skipped_channels.append({"channel": channel, "reason": "No events returned"})
             continue
