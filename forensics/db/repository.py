@@ -29,6 +29,7 @@ class DatabaseRepository:
     def __init__(self, db_path: Path | str) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._wal_initialized = False
         self._init_db()
 
     @contextmanager
@@ -36,8 +37,14 @@ class DatabaseRepository:
         """Provide a contextual connection with WAL mode and foreign keys enabled."""
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 30000;")
         conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
+        if not self._wal_initialized:
+            try:
+                conn.execute("PRAGMA journal_mode = WAL;")
+            except sqlite3.OperationalError:
+                pass
+            self._wal_initialized = True
         try:
             yield conn
             conn.commit()

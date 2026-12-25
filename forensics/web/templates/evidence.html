@@ -10,6 +10,20 @@
   </div>
 </div>
 
+<!-- Quick Guide Banner for Users Without Input Files -->
+<div class="glass-card" style="margin-bottom:20px; border-left:4px solid #3fb950; padding:14px 18px;">
+  <div style="font-weight:700; color:#fff; font-size:14px; margin-bottom:6px;">No Log Files on Your PC? Start in 10 Seconds:</div>
+  <div style="font-size:12px; color:#c5d1e8; line-height:1.6;">
+    <strong>Option A (Fastest):</strong> Use the <strong>Active Case Workspace</strong> dropdown in the left sidebar — <code>web_intrusion_prod</code> and <code>devops_outage_rca</code> are already analyzed and ready to explore in <em>Overview</em> &amp; <em>Incidents</em>.<br>
+    <strong>Option B (1-Click Demo):</strong> Click <strong>Load &amp; Analyze &rarr;</strong> on any of the 3 <em>Real-World Practical Scenarios</em> below.<br>
+    <strong>Option C (Test Upload Yourself):</strong> Download a sample log file here:
+    <a href="{{ url_for('api.download_sample_log', sample_name='sample_nginx.log') }}" class="pill-tag" style="text-decoration:none; margin-left:4px;">&#x2B07; sample_nginx.log</a>
+    <a href="{{ url_for('api.download_sample_log', sample_name='sample_api_errors.jsonl') }}" class="pill-tag" style="text-decoration:none; margin-left:4px;">&#x2B07; sample_api_errors.jsonl</a>
+    <a href="{{ url_for('api.download_sample_log', sample_name='sample_payments.csv') }}" class="pill-tag" style="text-decoration:none; margin-left:4px;">&#x2B07; sample_payments.csv</a>
+    and upload it in Step 1 &rarr; click Step 2.
+  </div>
+</div>
+
 <!-- 2-Column Live Workbench -->
 <div class="card-grid" style="grid-template-columns: 1.1fr 0.9fr; margin-bottom:24px;">
   <!-- Step 1: Upload Form Card -->

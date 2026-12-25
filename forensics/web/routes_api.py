@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional
 
 from flask import (
     Blueprint,
+    Response,
     current_app,
     jsonify,
     request,
@@ -747,6 +748,64 @@ def delete_case_route(case_id: str):
         return jsonify({"success": True, "deleted_case": case_id})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@api_bp.route("/samples/<sample_name>", methods=["GET"])
+@login_required
+def download_sample_log(sample_name: str):
+    """Generate a clean downloadable sample log file for users without local log files."""
+    from datetime import timedelta
+
+    base_dt = datetime(2026, 11, 20, 10, 0, 0, tzinfo=timezone.utc)
+    if sample_name == "sample_nginx.log":
+        lines = [
+            f'10.1.0.{10 + (i % 4)} - - [{(base_dt + timedelta(seconds=i * 20)).strftime("%d/%b/%Y:%H:%M:%S +0000")}] "GET /api/items?id={i} HTTP/1.1" 200 1240 "-" "Mozilla/5.0"'
+            for i in range(28)
+        ]
+        atk = base_dt + timedelta(minutes=12)
+        lines.extend([
+            f'185.220.101.45 - - [{atk.strftime("%d/%b/%Y:%H:%M:%S +0000")}] "GET /.env HTTP/1.1" 404 162 "-" "curl/8.4.0"',
+            f'185.220.101.45 - - [{(atk + timedelta(seconds=4)).strftime("%d/%b/%Y:%H:%M:%S +0000")}] "GET /api/download?file=../../etc/shadow HTTP/1.1" 500 512 "-" "sqlmap/1.7"',
+            f'185.220.101.45 - - [{(atk + timedelta(seconds=9)).strftime("%d/%b/%Y:%H:%M:%S +0000")}] "POST /api/export HTTP/1.1" 200 15400000 "-" "curl/8.4.0"',
+        ])
+        content = "\n".join(lines) + "\n"
+    elif sample_name == "sample_api_errors.jsonl":
+        lines = [
+            json.dumps({
+                "timestamp": (base_dt + timedelta(seconds=i * 15)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "host": "orders-api-01", "user": "svc-orders", "src_ip": "10.20.1.5",
+                "event_type": "NETWORK_CONNECTION", "message": f"POST /orders status=200 latency_ms={18 + i % 6}",
+            })
+            for i in range(28)
+        ]
+        t = base_dt + timedelta(minutes=10)
+        lines.extend([
+            json.dumps({"timestamp": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "host": "orders-api-01", "user": "svc-orders", "src_ip": "10.20.1.5", "event_type": "SERVICE_ERROR", "message": "FATAL: deadlock detected status=500"}),
+            json.dumps({"timestamp": (t + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"), "host": "orders-api-01", "user": "svc-orders", "src_ip": "10.20.1.5", "event_type": "SERVICE_ERROR", "message": "POST /orders status=503 connection refused pool exhausted"}),
+            json.dumps({"timestamp": (t + timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%SZ"), "host": "orders-api-01", "user": "svc-orders", "src_ip": "10.20.1.5", "event_type": "SERVICE_ERROR", "message": "OOMKilled container orders-api-01 CrashLoopBackOff"}),
+        ])
+        content = "\n".join(lines) + "\n"
+    elif sample_name == "sample_payments.csv":
+        lines = ["timestamp,host,user,src_ip,event_type,message"]
+        for i in range(28):
+            ts = (base_dt + timedelta(seconds=i * 20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            lines.append(f"{ts},pay-gateway,cust_{200 + i % 5},10.50.1.{10 + i % 5},LOGIN_SUCCESS,Normal mobile wallet login")
+        t = base_dt + timedelta(minutes=14)
+        lines.extend([
+            f"{t.strftime('%Y-%m-%dT%H:%M:%SZ')},pay-gateway,cust_202,198.51.100.77,AUTH_FAILURE,Failed password for cust_202",
+            f"{(t + timedelta(seconds=4)).strftime('%Y-%m-%dT%H:%M:%SZ')},pay-gateway,cust_202,198.51.100.77,AUTH_FAILURE,Failed password for cust_202",
+            f"{(t + timedelta(seconds=8)).strftime('%Y-%m-%dT%H:%M:%SZ')},pay-gateway,cust_202,198.51.100.77,AUTH_SUCCESS,Login succeeded for cust_202 from 198.51.100.77",
+            f"{(t + timedelta(seconds=15)).strftime('%Y-%m-%dT%H:%M:%SZ')},pay-gateway,cust_202,198.51.100.77,DATA_TRANSFER,high_value_transfer wire_transfer bytes=25000000",
+        ])
+        content = "\n".join(lines) + "\n"
+    else:
+        return jsonify({"error": "Unknown sample"}), 404
+
+    return Response(
+        content,
+        mimetype="text/plain",
+        headers={"Content-Disposition": f"attachment; filename={sample_name}"},
+    )
 
 
 # ---------------------------------------------------------------------------

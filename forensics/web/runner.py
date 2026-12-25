@@ -33,6 +33,7 @@ from forensics.reconstruct.pipeline import reconstruct_case_incidents
 logger = logging.getLogger(__name__)
 
 _JOBS_LOCK = threading.Lock()
+_DB_WRITE_LOCK = threading.RLock()
 _RUN_JOBS: Dict[str, Dict[str, Any]] = {}
 
 
@@ -50,6 +51,11 @@ def get_run_job(job_id: str) -> Optional[Dict[str, Any]]:
 
 def clear_case_analysis(db_repo: DatabaseRepository, case_id: str) -> None:
     """Remove prior analysis results for a case while preserving ingested log_source & log_event."""
+    with _DB_WRITE_LOCK:
+        _clear_case_analysis_unlocked(db_repo, case_id)
+
+
+def _clear_case_analysis_unlocked(db_repo: DatabaseRepository, case_id: str) -> None:
     with db_repo.connection() as conn:
         # Delete incidents & children for this case
         inc_ids = [
@@ -83,16 +89,17 @@ def clear_case_analysis(db_repo: DatabaseRepository, case_id: str) -> None:
 
 def delete_case_completely(db_repo: DatabaseRepository, case_id: str) -> None:
     """Completely delete a case and all its raw/derived DB records."""
-    clear_case_analysis(db_repo, case_id)
-    with db_repo.connection() as conn:
-        src_ids = [
-            r["source_id"]
-            for r in conn.execute("SELECT source_id FROM log_source WHERE case_id = ?;", (case_id,)).fetchall()
-        ]
-        if src_ids:
-            placeholders = ",".join("?" for _ in src_ids)
-            conn.execute(f"DELETE FROM log_event WHERE source_id IN ({placeholders});", src_ids)
-            conn.execute(f"DELETE FROM log_source WHERE source_id IN ({placeholders});", src_ids)
+    with _DB_WRITE_LOCK:
+        _clear_case_analysis_unlocked(db_repo, case_id)
+        with db_repo.connection() as conn:
+            src_ids = [
+                r["source_id"]
+                for r in conn.execute("SELECT source_id FROM log_source WHERE case_id = ?;", (case_id,)).fetchall()
+            ]
+            if src_ids:
+                placeholders = ",".join("?" for _ in src_ids)
+                conn.execute(f"DELETE FROM log_event WHERE source_id IN ({placeholders});", src_ids)
+                conn.execute(f"DELETE FROM log_source WHERE source_id IN ({placeholders});", src_ids)
 
 
 def _build_adaptive_sequences(
@@ -109,7 +116,10 @@ def _build_adaptive_sequences(
     if not sources:
         raise ValueError(f"No log sources found for case '{case_id}'. Upload at least one log file first.")
 
-    min_len = min(len(db_repo.get_events_for_source(s["source_id"])) for s in sources)
+    events_by_source = {
+        s["source_id"]: db_repo.get_events_for_source(s["source_id"]) for s in sources
+    }
+    min_len = min(len(evs) for evs in events_by_source.values())
     if min_len < 4:
         return {"window_size": 0, "sequences": [], "source_count": len(sources)}
 
@@ -120,7 +130,7 @@ def _build_adaptive_sequences(
     with db_repo.connection() as conn:
         for src in sources:
             sid = src["source_id"]
-            events = db_repo.get_events_for_source(sid)
+            events = events_by_source[sid]
             n = len(events)
             if n < w_size:
                 continue
@@ -181,165 +191,165 @@ def execute_case_pipeline(
     seed = int(cfg.get("seed", 42)) if cfg else 42
 
     try:
-        if replace_previous:
-            if job_id:
-                _update_job(job_id, stage="Clearing previous run", progress=10)
-            clear_case_analysis(db_repo, case_id)
-
-        # 1. Build sequences adaptively
-        if job_id:
-            _update_job(job_id, stage="Building log sequences", progress=20)
-        w_pref = int(cfg.get("window", {}).get("size", 20)) if cfg else 20
-        s_pref = int(cfg.get("window", {}).get("stride", 5)) if cfg else 5
-        seq_info = _build_adaptive_sequences(case_id, db_repo, w_pref, s_pref)
-        sequences = seq_info["sequences"]
-        w_actual = seq_info["window_size"]
-
-        model_version = "rules_only"
-        threshold = 1.0
-        anomalies_flagged = 0
-
-        if sequences and w_actual >= 4:
-            # 2. Compute embeddings
-            if job_id:
-                _update_job(job_id, stage="Computing embeddings", progress=35)
-            if embed_mode == "sbert" and cfg:
-                embedder = get_embedder(cfg)
-            else:
-                embedder = HashEmbedder(embedding_dim=384)
-
-            all_texts = [t for seq in sequences for t in seq["texts"]]
-            flat_vecs = embedder.encode(all_texts)
-            X_all = flat_vecs.reshape(len(sequences), w_actual, 384).astype(np.float32)
-
-            src_ids = sorted({s["source_id"] for s in sequences})
-            src_a = src_ids[0]
-            train_idx = [i for i, s in enumerate(sequences) if s["split"] == "train"]
-            if len(train_idx) < 4:
-                train_idx = list(range(len(sequences)))
-
-            X_train = X_all[train_idx]
-            train_src = [sequences[i]["source_id"] for i in train_idx]
-
-            # 3. Train & score unsupervised detector
-            if model_choice == "baseline":
+        with _DB_WRITE_LOCK:
+            if replace_previous:
                 if job_id:
-                    _update_job(job_id, stage="Fitting Isolation Forest baseline", progress=55)
-                iforest = BaselineIForestModel(seed=seed)
-                iforest.fit(X_train)
-                scores_train = iforest.score(X_train)
-                threshold, _ = choose_threshold(scores_train, None, method="percentile", percentile=92.0)
-                scores_all = iforest.score(X_all)
-                model_version = "baseline_iforest_live"
-            else:
+                    _update_job(job_id, stage="Clearing previous run", progress=10)
+                _clear_case_analysis_unlocked(db_repo, case_id)
+
+            # 1. Build sequences adaptively
+            if job_id:
+                _update_job(job_id, stage="Building log sequences", progress=20)
+            w_pref = int(cfg.get("window", {}).get("size", 20)) if cfg else 20
+            s_pref = int(cfg.get("window", {}).get("stride", 5)) if cfg else 5
+            seq_info = _build_adaptive_sequences(case_id, db_repo, w_pref, s_pref)
+            sequences = seq_info["sequences"]
+            w_actual = seq_info["window_size"]
+
+            model_version = "rules_only"
+            threshold = 1.0
+            anomalies_flagged = 0
+
+            if sequences and w_actual >= 4:
+                # 2. Compute embeddings
                 if job_id:
-                    _update_job(job_id, stage="Training LogDLR Transformer Autoencoder", progress=55)
-                X_src = np.array([X_train[k] for k, sid in enumerate(train_src) if sid == src_a], dtype=np.float32)
-                X_tgt = np.array([X_train[k] for k, sid in enumerate(train_src) if sid != src_a], dtype=np.float32)
-                if len(X_src) == 0:
-                    X_src = X_train
-                use_da = len(X_tgt) > 0
-                if not use_da and len(X_src) >= 4:
-                    cut = max(2, int(len(X_src) * 0.8))
-                    X_tgt = X_src[cut:]
-                    X_src = X_src[:cut]
+                    _update_job(job_id, stage="Computing embeddings", progress=35)
+                if embed_mode == "sbert" and cfg:
+                    embedder = get_embedder(cfg)
+                else:
+                    embedder = HashEmbedder(embedding_dim=384)
 
-                batch_sz = max(2, min(16, len(X_src)))
-                model, _, _, _ = train_logdlr_model(
-                    X_source=X_src,
-                    X_target=X_tgt,
-                    X_val=X_train,
-                    y_val=None,
-                    w=w_actual,
-                    d_e=384,
-                    d_z=128 if len(X_all) < 200 else 256,
-                    n_layers=2,
-                    n_heads=8,
-                    use_discriminator=use_da,
-                    epochs=4,
-                    batch_size=batch_sz,
-                    lr=1e-4,
-                    seed=seed,
-                    log_csv_path=None,
-                )
-                scores_all = score_sequences_logdlr(model, X_all)
-                # Unsupervised robust percentile threshold (90th percentile on small runs, 95th on larger)
-                pct = 90.0 if len(scores_all) < 80 else 95.0
-                threshold, _ = choose_threshold(scores_all, None, method="percentile", percentile=pct)
-                model_version = f"logdlr_live_w{w_actual}"
+                all_texts = [t for seq in sequences for t in seq["texts"]]
+                flat_vecs = embedder.encode(all_texts)
+                X_all = flat_vecs.reshape(len(sequences), w_actual, 384).astype(np.float32)
 
-            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            with db_repo.connection() as conn:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO model_registry (
-                        model_version, model_type, config_json, config_hash,
-                        trained_at, train_data_desc, threshold, threshold_method, metrics_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
-                    """,
-                    (
-                        model_version,
-                        "baseline" if model_choice == "baseline" else "logdlr",
-                        "{}",
-                        "live",
-                        now_iso,
-                        f"Unsupervised live run on case '{case_id}' ({len(X_all)} windows)",
-                        float(threshold),
-                        "percentile_unsupervised",
-                        "{}",
-                    ),
-                )
-                rows = []
-                for seq, sc in zip(sequences, scores_all):
-                    is_anom = 1 if float(sc) >= float(threshold) else 0
-                    anomalies_flagged += is_anom
-                    rows.append((run_id, seq["sequence_id"], model_version, float(sc), float(threshold), is_anom))
-                conn.executemany(
-                    """
-                    INSERT INTO anomaly_analysis (
-                        run_id, sequence_id, model_version, anomaly_score, threshold, is_anomaly
-                    ) VALUES (?, ?, ?, ?, ?, ?);
-                    """,
-                    rows,
-                )
+                src_ids = sorted({s["source_id"] for s in sequences})
+                src_a = src_ids[0]
+                train_idx = [i for i, s in enumerate(sequences) if s["split"] == "train"]
+                if len(train_idx) < 4:
+                    train_idx = list(range(len(sequences)))
 
-        # 4. Classify events
-        if job_id:
-            _update_job(job_id, stage="Applying forensic & operational rules", progress=70)
-        cls_res = classify_case_events(case_id=case_id, run_id=run_id, db_repo=db_repo, config=cfg or {})
+                X_train = X_all[train_idx]
+                train_src = [sequences[i]["source_id"] for i in train_idx]
 
-        # 5. Correlate flagged events
-        if job_id:
-            _update_job(job_id, stage="Correlating shared entities", progress=82)
-        corr_res = correlate_case_events(case_id=case_id, run_id=run_id, db_repo=db_repo, config=cfg or {})
+                # 3. Train & score unsupervised detector
+                if model_choice == "baseline":
+                    if job_id:
+                        _update_job(job_id, stage="Fitting Isolation Forest baseline", progress=55)
+                    iforest = BaselineIForestModel(seed=seed)
+                    iforest.fit(X_train)
+                    scores_train = iforest.score(X_train)
+                    threshold, _ = choose_threshold(scores_train, None, method="percentile", percentile=92.0)
+                    scores_all = iforest.score(X_all)
+                    model_version = "baseline_iforest_live"
+                else:
+                    if job_id:
+                        _update_job(job_id, stage="Training LogDLR Transformer Autoencoder", progress=55)
+                    X_src = np.array([X_train[k] for k, sid in enumerate(train_src) if sid == src_a], dtype=np.float32)
+                    X_tgt = np.array([X_train[k] for k, sid in enumerate(train_src) if sid != src_a], dtype=np.float32)
+                    if len(X_src) == 0:
+                        X_src = X_train
+                    use_da = len(X_tgt) > 0
+                    if not use_da and len(X_src) >= 4:
+                        cut = max(2, int(len(X_src) * 0.8))
+                        X_tgt = X_src[cut:]
+                        X_src = X_src[:cut]
 
-        # 6. Reconstruct incidents & attack graphs
-        if job_id:
-            _update_job(job_id, stage="Reconstructing timelines & graphs", progress=90)
-        rec_res = reconstruct_case_incidents(
-            case_id=case_id,
-            run_id=run_id,
-            db_repo=db_repo,
-            config=cfg or {},
-            outputs_dir=outputs_dir / "reconstruct",
-        )
+                    batch_sz = max(2, min(16, len(X_src)))
+                    model, _, _, _ = train_logdlr_model(
+                        X_source=X_src,
+                        X_target=X_tgt,
+                        X_val=X_train,
+                        y_val=None,
+                        w=w_actual,
+                        d_e=384,
+                        d_z=128 if len(X_all) < 200 else 256,
+                        n_layers=2,
+                        n_heads=8,
+                        use_discriminator=use_da,
+                        epochs=4,
+                        batch_size=batch_sz,
+                        lr=1e-4,
+                        seed=seed,
+                        log_csv_path=None,
+                    )
+                    scores_all = score_sequences_logdlr(model, X_all)
+                    pct = 90.0 if len(scores_all) < 80 else 95.0
+                    threshold, _ = choose_threshold(scores_all, None, method="percentile", percentile=pct)
+                    model_version = f"logdlr_live_w{w_actual}"
 
-        # 7. Assess risk & confidence
-        if job_id:
-            _update_job(job_id, stage="Assessing risk & explainability", progress=96)
-        assess_res = assess_case_incidents(
-            case_id=case_id,
-            run_id=run_id,
-            db_repo=db_repo,
-            config=cfg or {},
-            outputs_dir=outputs_dir,
-        )
+                now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                with db_repo.connection() as conn:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO model_registry (
+                            model_version, model_type, config_json, config_hash,
+                            trained_at, train_data_desc, threshold, threshold_method, metrics_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        """,
+                        (
+                            model_version,
+                            "baseline" if model_choice == "baseline" else "logdlr",
+                            "{}",
+                            "live",
+                            now_iso,
+                            f"Unsupervised live run on case '{case_id}' ({len(X_all)} windows)",
+                            float(threshold),
+                            "percentile_unsupervised",
+                            "{}",
+                        ),
+                    )
+                    rows = []
+                    for seq, sc in zip(sequences, scores_all):
+                        is_anom = 1 if float(sc) >= float(threshold) else 0
+                        anomalies_flagged += is_anom
+                        rows.append((run_id, seq["sequence_id"], model_version, float(sc), float(threshold), is_anom))
+                    conn.executemany(
+                        """
+                        INSERT INTO anomaly_analysis (
+                            run_id, sequence_id, model_version, anomaly_score, threshold, is_anomaly
+                        ) VALUES (?, ?, ?, ?, ?, ?);
+                        """,
+                        rows,
+                    )
 
-        db_repo.insert_audit_log(
-            actor=actor,
-            action="RUN_LIVE_PIPELINE",
-            detail=f"Case '{case_id}' analyzed (run_id={run_id}, model={model_version}, incidents={rec_res.get('incidents_created', 0)})",
-        )
+            # 4. Classify events
+            if job_id:
+                _update_job(job_id, stage="Applying forensic & operational rules", progress=70)
+            cls_res = classify_case_events(case_id=case_id, run_id=run_id, db_repo=db_repo, config=cfg or {})
+
+            # 5. Correlate flagged events
+            if job_id:
+                _update_job(job_id, stage="Correlating shared entities", progress=82)
+            corr_res = correlate_case_events(case_id=case_id, run_id=run_id, db_repo=db_repo, config=cfg or {})
+
+            # 6. Reconstruct incidents & attack graphs
+            if job_id:
+                _update_job(job_id, stage="Reconstructing timelines & graphs", progress=90)
+            rec_res = reconstruct_case_incidents(
+                case_id=case_id,
+                run_id=run_id,
+                db_repo=db_repo,
+                config=cfg or {},
+                outputs_dir=outputs_dir / "reconstruct",
+            )
+
+            # 7. Assess risk & confidence
+            if job_id:
+                _update_job(job_id, stage="Assessing risk & explainability", progress=96)
+            assess_res = assess_case_incidents(
+                case_id=case_id,
+                run_id=run_id,
+                db_repo=db_repo,
+                config=cfg or {},
+                outputs_dir=outputs_dir,
+            )
+
+            db_repo.insert_audit_log(
+                actor=actor,
+                action="RUN_LIVE_PIPELINE",
+                detail=f"Case '{case_id}' analyzed (run_id={run_id}, model={model_version}, incidents={rec_res.get('incidents_created', 0)})",
+            )
 
         result = {
             "status": "completed",
@@ -419,6 +429,16 @@ def load_real_world_preset(
     Create and analyze a realistic, clean multi-source real-world case
     so users/evaluators can test practical industry scenarios immediately.
     """
+    with _DB_WRITE_LOCK:
+        return _load_real_world_preset_locked(preset_id, db_repo, cfg, actor)
+
+
+def _load_real_world_preset_locked(
+    preset_id: str,
+    db_repo: DatabaseRepository,
+    cfg: Dict[str, Any],
+    actor: str = "investigator",
+) -> Dict[str, Any]:
     raw_dir = resolve_path(cfg, "raw_data") if cfg and "paths" in cfg else Path("data/raw")
     base_dt = datetime(2026, 11, 18, 9, 0, 0, tzinfo=timezone.utc)
 

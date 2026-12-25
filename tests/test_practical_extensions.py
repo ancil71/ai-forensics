@@ -118,3 +118,13 @@ def test_web_upload_live_run_and_deduplication(tmp_path):
     up_json = up.get_json()
     assert up_json["success"] is True
     assert up_json["lines_ingested"] == 15
+
+    # 5. Download sample log and run web_intrusion preset (2 sources) without DB lock
+    s_res = client.get("/api/samples/sample_nginx.log")
+    assert s_res.status_code == 200
+    assert b"185.220.101.45" in s_res.data
+
+    w_res = client.post("/api/presets/web_intrusion")
+    assert w_res.status_code == 200
+    assert w_res.get_json()["result"]["incidents_created"] >= 1
+
