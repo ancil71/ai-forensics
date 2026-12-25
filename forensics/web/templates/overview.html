@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+
+{% block title %}Case Overview{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Forensic Case Overview</h1>
+    <p class="page-subtitle">Investigation leads, multi-source anomaly detections, and probable reconstructions.</p>
+  </div>
+  <div>
+    <a href="{{ url_for('views.evidence') }}" class="btn btn-primary">+ Ingest Evidence</a>
+  </div>
+</div>
+
+<!-- Stat Cards -->
+<div class="card-grid">
+  <div class="glass-card">
+    <div class="stat-label">Total Log Events</div>
+    <div class="stat-number">{{ "{:,}".format(total_events) }}</div>
+    <div style="font-size:11px; color:#5c687d;">Ingested across all sources</div>
+  </div>
+
+  <div class="glass-card">
+    <div class="stat-label">Suspicious Events</div>
+    <div class="stat-number" style="color:var(--sev-medium);">{{ "{:,}".format(suspicious_count) }}</div>
+    <div style="font-size:11px; color:#5c687d;">Heuristic / sequence flagged</div>
+  </div>
+
+  <div class="glass-card">
+    <div class="stat-label">Potentially Malicious</div>
+    <div class="stat-number" style="color:var(--sev-critical);">{{ "{:,}".format(malicious_count) }}</div>
+    <div style="font-size:11px; color:#5c687d;">High-weight rule correlation</div>
+  </div>
+
+  <div class="glass-card">
+    <div class="stat-label">Probable Incidents</div>
+    <div class="stat-number" style="color:var(--accent-cyan);">{{ total_incidents }}</div>
+    <div style="font-size:11px; color:#5c687d;">Correlated graph clusters</div>
+  </div>
+</div>
+
+<!-- Severity Breakdown -->
+<div class="glass-card" style="margin-bottom:24px;">
+  <div style="font-weight:700; color:#fff; font-size:14px; margin-bottom:12px;">Incidents by Severity Band</div>
+  <div style="display:flex; gap:16px; flex-wrap:wrap;">
+    <div style="flex:1; min-width:140px; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-critical);">
+      <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase;">Critical (&ge; 75)</div>
+      <div style="font-size:24px; font-weight:700; color:#fff;">{{ severity_counts.get('critical', 0) }}</div>
+    </div>
+    <div style="flex:1; min-width:140px; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-high);">
+      <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase;">High (&ge; 50)</div>
+      <div style="font-size:24px; font-weight:700; color:#fff;">{{ severity_counts.get('high', 0) }}</div>
+    </div>
+    <div style="flex:1; min-width:140px; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-medium);">
+      <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase;">Medium (&ge; 25)</div>
+      <div style="font-size:24px; font-weight:700; color:#fff;">{{ severity_counts.get('medium', 0) }}</div>
+    </div>
+    <div style="flex:1; min-width:140px; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-low);">
+      <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase;">Low (&lt; 25)</div>
+      <div style="font-size:24px; font-weight:700; color:#fff;">{{ severity_counts.get('low', 0) }}</div>
+    </div>
+  </div>
+</div>
+
+<!-- Top Reconstructed Incidents Table -->
+<div class="table-container">
+  <div style="padding:16px 20px; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
+    <div style="font-weight:700; color:#fff; font-size:15px;">Highest Risk Reconstructed Incidents</div>
+    <a href="{{ url_for('views.incidents') }}" class="btn btn-secondary" style="font-size:12px; padding:4px 10px;">View All &rarr;</a>
+  </div>
+
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>Title / Probable Progression</th>
+        <th>Severity</th>
+        <th>Risk Score</th>
+        <th>Confidence</th>
+        <th>Status</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for inc in recent_incidents %}
+      <tr>
+        <td><code>#{{ inc.incident_id }}</code></td>
+        <td style="font-weight:600; color:#fff;">{{ inc.title or "Untitled Incident" }}</td>
+        <td>
+          <span class="badge badge-{{ inc.severity or 'medium' }}">{{ inc.severity or 'medium' }}</span>
+        </td>
+        <td><strong>{{ "%.1f"|format(inc.risk_score or 0.0) }}</strong> / 100</td>
+        <td><strong>{{ "%.1f"|format(inc.confidence_score or 0.0) }}</strong> / 100</td>
+        <td><span class="badge badge-{{ inc.status }}">{{ inc.status }}</span></td>
+        <td>
+          <a href="{{ url_for('views.incident_detail', incident_id=inc.incident_id) }}" class="btn btn-secondary" style="font-size:11px; padding:3px 8px;">Investigate &rarr;</a>
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">
+          No incidents reconstructed yet. Run the pipeline to populate findings.
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<!-- Registered Sources -->
+<div class="table-container">
+  <div style="padding:16px 20px; border-bottom:1px solid var(--border-color);">
+    <div style="font-weight:700; color:#fff; font-size:15px;">Ingested Evidence Files (Integrity Verified)</div>
+  </div>
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Source ID</th>
+        <th>System Name</th>
+        <th>Source Type</th>
+        <th>File Name</th>
+        <th>File SHA-256</th>
+        <th>Imported Timestamp</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in sources %}
+      <tr>
+        <td><code>#{{ s.source_id }}</code></td>
+        <td><strong>{{ s.system_name }}</strong></td>
+        <td><span class="badge badge-proposed">{{ s.source_type }}</span></td>
+        <td>{{ s.file_name }}</td>
+        <td><code style="font-size:11px;">{{ s.file_sha256[:16] }}...{{ s.file_sha256[-8:] }}</code></td>
+        <td style="color:var(--text-muted); font-size:12px;">{{ s.imported_at }}</td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="6" style="text-align:center; color:var(--text-muted); padding:24px;">
+          No evidence files imported yet.
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

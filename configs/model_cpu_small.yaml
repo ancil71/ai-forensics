@@ -1,0 +1,23 @@
+# CPU-small model preset (l=2, h=8) – default for laptops
+# Inherits all other settings from default.yaml
+# Override only model-specific parameters here
+
+model:
+  num_layers: 2        # l = 2 Transformer layers (encoder and decoder)
+  num_heads: 8         # h = 8 attention heads
+  embedding_dim: 384   # d_e = 384 (SBERT output, matches paper)
+  latent_dim: 256      # d_z = 256 (reduced from paper's 512)
+  dropout: 0.1
+  ffn_dim: 512         # position-wise FFN hidden dim
+
+training:
+  epochs: 20
+  batch_size: 32
+  learning_rate: 1.0e-4
+  weight_decay: 1.0e-5
+  warmup_steps: 100
+  cosine_schedule: true
+  early_stopping_patience: 5
+  alpha: 0.1           # L_EM weight
+  beta: 1.0            # L_D weight
+  checkpoint_every: 1  # save every epoch

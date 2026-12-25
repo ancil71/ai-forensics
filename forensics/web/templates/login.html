@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Investigator Login &middot; AI Forensics</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+  <style>
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #141c2c 0%, #0a0d14 100%);
+    }
+    .login-box {
+      width: 380px;
+      padding: 36px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      backdrop-filter: blur(15px);
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+    }
+    .login-header {
+      text-align: center;
+      margin-bottom: 28px;
+    }
+    .form-group {
+      margin-bottom: 20px;
+    }
+    .form-group label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+    }
+    .form-group input {
+      width: 100%;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="login-box">
+    <div class="login-header">
+      <div style="font-size:32px; margin-bottom:8px;">&#x2694;</div>
+      <h2 style="color:#fff; font-size:20px; font-weight:700;">Investigator Portal</h2>
+      <p style="color:var(--text-muted); font-size:12px; margin-top:4px;">AI-Based Digital Forensics Platform</p>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="alert alert-{{ category }}" style="font-size:12px; padding:8px 12px;">{{ message }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    <form method="POST" action="{{ url_for('views.login') }}">
+      <div class="form-group">
+        <label for="username">Username</label>
+        <input type="text" id="username" name="username" class="form-control" placeholder="admin / investigator" required autofocus>
+      </div>
+
+      <div class="form-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" class="form-control" placeholder="Enter password" required>
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width:100%; justify-content:center; padding:10px;">
+        Sign In &rarr;
+      </button>
+    </form>
+
+    <div style="margin-top:24px; padding-top:16px; border-top:1px solid var(--border-color); font-size:11px; color:#5c687d; text-align:center;">
+      Default logins: <code>admin</code> (Admin123!), <code>investigator</code> (Investigate123!)
+    </div>
+  </div>
+
+</body>
+</html>

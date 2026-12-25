@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+
+{% block title %}Event #{{ event.event_id }} &middot; Forensic Inspection{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
+      <span class="badge badge-{{ event.classification or 'normal' }}" style="font-size:12px; padding:4px 10px;">
+        {{ event.classification or 'normal' }}
+      </span>
+      <span class="badge badge-proposed">{{ event.event_type }}</span>
+    </div>
+    <h1 class="page-title">Forensic Event Inspection #{{ event.event_id }}</h1>
+    <p class="page-subtitle">Source: {{ event.system_name }} ({{ event.file_name }}) &middot; Line {{ event.raw_line_no }}</p>
+  </div>
+  <div>
+    {% if incident %}
+      <a href="{{ url_for('views.incident_detail', incident_id=incident.incident_id) }}" class="btn btn-primary">
+        &larr; View Containing Incident #{{ incident.incident_id }}
+      </a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Integrity Hash Verification Card -->
+<div class="glass-card" style="margin-bottom:20px; border-left:4px solid {% if integrity_valid %}var(--sev-low){% else %}var(--sev-critical){% endif %};">
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <div>
+      <div style="font-weight:700; color:#fff; font-size:14px;">
+        {% if integrity_valid %}
+          &#x2714; SHA-256 Forensic Integrity Verified
+        {% else %}
+          &#x2718; WARNING: SHA-256 Hash Mismatch (Evidence Tampered!)
+        {% endif %}
+      </div>
+      <div style="font-size:12px; color:var(--text-muted); font-family:var(--font-mono); margin-top:4px;">
+        Stored: {{ event.raw_sha256 }}<br>
+        Computed: {{ computed_sha256 }}
+      </div>
+    </div>
+    <div>
+      <span class="badge {% if integrity_valid %}badge-low{% else %}badge-critical{% endif %}">
+        {% if integrity_valid %}UNMODIFIED{% else %}TAMPERED{% endif %}
+      </span>
+    </div>
+  </div>
+</div>
+
+<!-- Raw Log Line (Strictly Escaped - PRD §10.4) -->
+<div class="glass-card" style="margin-bottom:24px;">
+  <div style="font-weight:700; color:#fff; font-size:14px; margin-bottom:8px;">
+    Original Byte-Preserved Raw Log Line
+  </div>
+  <!-- Jinja autoescapes this content by default; never use |safe here -->
+  <pre class="raw-log-box">{{ event.raw_log }}</pre>
+  <div style="font-size:11px; color:#5c687d; margin-top:6px;">
+    Original log text is rendered as inert plain text to prevent XSS (PRD §10.4).
+  </div>
+</div>
+
+<!-- Classification Reason & Rule Triggers -->
+{% if event.classification_reason or rule_hits %}
+<div class="glass-card" style="margin-bottom:24px;">
+  <div style="font-weight:700; color:#fff; font-size:14px; margin-bottom:6px;">Classification &amp; Detection Rationale</div>
+  {% if event.classification_reason %}
+    <div style="font-size:13px; color:#e0e8f5; margin-bottom:12px;">
+      <em>{{ event.classification_reason }}</em>
+    </div>
+  {% endif %}
+  {% if rule_hits %}
+    <div style="font-size:12px; font-weight:600; color:var(--text-muted); margin-bottom:4px;">TRIGGERED RULES:</div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+      {% for r in rule_hits %}
+        <span class="badge badge-high">{{ r }}</span>
+      {% endfor %}
+    </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<!-- Normalized Fields Table -->
+<div class="table-container">
+  <div style="padding:14px 20px; border-bottom:1px solid var(--border-color);">
+    <div style="font-weight:700; color:#fff; font-size:14px;">Normalized Canonical Event Schema (PRD §5.1)</div>
+  </div>
+  <table class="data-table">
+    <tbody>
+      <tr>
+        <th style="width:200px;">Event ID</th>
+        <td><code>#{{ event.event_id }}</code></td>
+      </tr>
+      <tr>
+        <th>Source ID</th>
+        <td>#{{ event.source_id }} ({{ event.system_name }} &middot; {{ event.source_type }})</td>
+      </tr>
+      <tr>
+        <th>Timestamp (UTC)</th>
+        <td><code style="color:var(--accent-cyan);">{{ event.ts_utc }}</code> (Original: <code>{{ event.ts_original }}</code>)</td>
+      </tr>
+      <tr>
+        <th>Host</th>
+        <td><strong>{{ event.host or "-" }}</strong></td>
+      </tr>
+      <tr>
+        <th>User Account</th>
+        <td><strong>{{ event.user or "-" }}</strong></td>
+      </tr>
+      <tr>
+        <th>Network Endpoints</th>
+        <td>
+          Src IP: <code>{{ event.src_ip or "-" }}</code> &mdash;
+          Dst IP: <code>{{ event.dst_ip or "-" }}</code>
+          {% if event.dst_port %}:<code>{{ event.dst_port }}</code>{% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th>Process / File</th>
+        <td>
+          Process: <code>{{ event.process or "-" }}</code> &mdash;
+          Path: <code>{{ event.file_path or "-" }}</code>
+        </td>
+      </tr>
+      <tr>
+        <th>Message Content</th>
+        <td>{{ event.message }}</td>
+      </tr>
+      <tr>
+        <th>Clean Message (LogDLR)</th>
+        <td style="color:var(--text-muted); font-family:var(--font-mono); font-size:12px;">{{ event.clean_message or "-" }}</td>
+      </tr>
+      <tr>
+        <th>Attributed Anomaly Score</th>
+        <td>
+          {% if event.attributed_score %}
+            <strong>{{ "%.3f"|format(event.attributed_score) }}</strong> (normalized to threshold)
+          {% else %}
+            <span style="color:#5c687d;">None</span>
+          {% endif %}
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+{% endblock %}

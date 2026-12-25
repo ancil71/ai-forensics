@@ -1,0 +1,23 @@
+# Paper-spec model preset (l=4, h=16, d_e=384, d_z=512)
+# Matches LogDLR architecture as described in PRD Section 5.1
+# Requires more compute – recommend GPU (RTX 3050 or better)
+
+model:
+  num_layers: 4        # l = 4 Transformer layers
+  num_heads: 16        # h = 16 attention heads
+  embedding_dim: 384   # d_e = 384 (paper Table I)
+  latent_dim: 512      # d_z = 512 (paper Table I)
+  dropout: 0.1
+  ffn_dim: 1024        # position-wise FFN hidden dim
+
+training:
+  epochs: 50
+  batch_size: 32
+  learning_rate: 1.0e-4
+  weight_decay: 1.0e-5
+  warmup_steps: 200
+  cosine_schedule: true
+  early_stopping_patience: 10
+  alpha: 0.1           # L_EM weight (paper value)
+  beta: 1.0            # L_D weight (paper value)
+  checkpoint_every: 1

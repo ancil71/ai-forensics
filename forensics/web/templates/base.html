@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}AI Digital Forensics{% endblock %} &middot; Platform</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+</head>
+<body>
+
+  <!-- Persistent Forensic Integrity Banner (PRD §10.3) -->
+  <div class="forensic-banner">
+    <div class="banner-notice">
+      <span>&#9888;</span> {{ forensic_notice }}
+    </div>
+    <div class="banner-info">
+      <span>Model: <strong>{{ model_version }}</strong></span>
+      <span>Threshold: <strong>{{ threshold_info }}</strong></span>
+    </div>
+  </div>
+
+  <div class="app-container">
+    <!-- Sidebar Navigation -->
+    <nav class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">&#x2694;</div>
+        <div>
+          <div class="brand-title">AI FORENSICS</div>
+          <div style="font-size:10px; color:#5c687d;">CSE 415 &middot; Group 13</div>
+        </div>
+      </div>
+
+      <ul class="nav-menu">
+        <li class="nav-item {% if request.endpoint == 'views.overview' %}active{% endif %}">
+          <a href="{{ url_for('views.overview') }}">&#x1F4CA; Overview</a>
+        </li>
+        <li class="nav-item {% if request.endpoint in ('views.incidents', 'views.incident_detail') %}active{% endif %}">
+          <a href="{{ url_for('views.incidents') }}">&#x1F50E; Incidents</a>
+        </li>
+        <li class="nav-item {% if request.endpoint in ('views.events', 'views.event_detail') %}active{% endif %}">
+          <a href="{{ url_for('views.events') }}">&#x1F4DC; Event Explorer</a>
+        </li>
+        <li class="nav-item {% if request.endpoint == 'views.evidence' %}active{% endif %}">
+          <a href="{{ url_for('views.evidence') }}">&#x1F4E5; Evidence Ingest</a>
+        </li>
+        <li class="nav-item {% if request.endpoint == 'views.models' %}active{% endif %}">
+          <a href="{{ url_for('views.models') }}">&#x2699; Model Info</a>
+        </li>
+        {% if current_user and current_user.role == 'admin' %}
+        <li class="nav-item {% if request.endpoint == 'views.audit' %}active{% endif %}">
+          <a href="{{ url_for('views.audit') }}">&#x1F6E1; Audit Log</a>
+        </li>
+        {% endif %}
+      </ul>
+
+      {% if current_user %}
+      <div class="user-profile">
+        <div>
+          <div style="font-weight:600; color:#fff;">{{ current_user.username }}</div>
+          <span class="user-role-badge">{{ current_user.role }}</span>
+        </div>
+        <a href="{{ url_for('views.logout') }}" style="color:#ff3366; text-decoration:none; font-size:11px;">Logout &rarr;</a>
+      </div>
+      {% endif %}
+    </nav>
+
+    <!-- Main Content Area -->
+    <div class="main-wrapper">
+      <div class="content-area">
+        <!-- Flash Messages -->
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            <div class="flash-container">
+              {% for category, message in messages %}
+                <div class="alert alert-{{ category }}">{{ message }}</div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/graph_viewer.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

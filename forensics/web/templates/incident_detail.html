@@ -1,0 +1,299 @@
+{% extends "base.html" %}
+
+{% block title %}Incident #{{ incident.incident_id }} &middot; Detail{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <div style="display:flex; align-items:center; gap:10px; margin-bottom:4px;">
+      <span class="badge badge-{{ incident.severity or 'medium' }}" style="font-size:12px; padding:4px 10px;">
+        {{ incident.severity or 'medium' }}
+      </span>
+      <span class="badge badge-{{ incident.status }}" style="font-size:12px; padding:4px 10px;">
+        STATUS: {{ incident.status|upper }}
+      </span>
+      <span style="font-size:12px; color:#ffaa00; font-weight:600;">&#9888; Probable Interpretation</span>
+    </div>
+    <h1 class="page-title">{{ incident.title }}</h1>
+    <p class="page-subtitle">Time range: {{ incident.start_ts }} &mdash; {{ incident.end_ts }} (UTC)</p>
+  </div>
+  <div style="display:flex; gap:8px;">
+    <a href="{{ url_for('views.export_html', incident_id=incident.incident_id) }}" target="_blank" class="btn btn-secondary">
+      &#x1F5B6; Export Report
+    </a>
+    <a href="{{ url_for('api.export_incident', incident_id=incident.incident_id) }}" target="_blank" class="btn btn-secondary">
+      { } Export JSON
+    </a>
+  </div>
+</div>
+
+<!-- Score Meters & Hedged Summary -->
+<div class="card-grid" style="grid-template-columns: 2fr 1fr 1fr;">
+  <div class="glass-card">
+    <div class="stat-label">Investigative Assessment &amp; Summary</div>
+    <p style="margin-top:8px; color:#e0e8f5; font-size:13px; line-height:1.6;">
+      {{ incident.summary or "Reconstructed probable sequence of correlated anomalies across affected assets." }}
+    </p>
+    <div style="margin-top:12px; font-size:11px; color:#ffaa00;">
+      <em>Note: Anomalies produced by this system are investigation leads, not legal proof of an attack (PRD §1.3).</em>
+    </div>
+  </div>
+
+  <div class="glass-card">
+    <div class="stat-label">Heuristic Risk Score</div>
+    <div class="stat-number" style="color:var(--sev-high);">{{ "%.1f"|format(incident.risk_score or 0.0) }}<span style="font-size:14px; color:#5c687d;">/100</span></div>
+    {% if assessment and assessment.risk_breakdown %}
+    <div style="font-size:11px; color:var(--text-muted); margin-top:6px;">
+      <div>Norm Anomaly: {{ assessment.risk_breakdown.w1_max_norm_anomaly }}%</div>
+      <div>Stage Coverage: {{ assessment.risk_breakdown.w2_stage_coverage }}%</div>
+      <div>Asset Criticality: {{ assessment.risk_breakdown.w3_asset_criticality }}%</div>
+      <div>Malicious Ratio: {{ assessment.risk_breakdown.w4_malicious_ratio }}%</div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="glass-card">
+    <div class="stat-label">Evidence Confidence</div>
+    <div class="stat-number" style="color:var(--accent-cyan);">{{ "%.1f"|format(incident.confidence_score or 0.0) }}<span style="font-size:14px; color:#5c687d;">/100</span></div>
+    {% if assessment and assessment.confidence_breakdown %}
+    <div style="font-size:11px; color:var(--text-muted); margin-top:6px;">
+      <div>Link Strength: {{ assessment.confidence_breakdown.c1_mean_link_strength }}%</div>
+      <div>Source Diversity: {{ assessment.confidence_breakdown.c2_source_diversity }}%</div>
+      <div>Temporal Consistency: {{ assessment.confidence_breakdown.c3_temporal_consistency }}%</div>
+      <div>Gap Penalty: -{{ assessment.confidence_breakdown.c5_evidence_gap_penalty }}%</div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Evidence Gaps & Alternative Explanations -->
+{% if assessment and assessment.explanation %}
+<div class="card-grid" style="grid-template-columns: 1fr 1fr; margin-bottom:24px;">
+  <!-- Evidence Gaps -->
+  <div class="glass-card" style="border-left:4px solid var(--sev-medium);">
+    <div style="font-weight:700; color:#fff; font-size:14px; margin-bottom:8px;">Detected Evidence Gaps</div>
+    {% if assessment.explanation.evidence_gaps %}
+      <p style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">
+        Missing expected kill-chain stages (reconstruction avoided fabricating missing data):
+      </p>
+      <ul style="padding-left:18px; font-size:12px; color:#e0e8f5;">
+        {% for gap in assessment.explanation.evidence_gaps %}
+          <li>Missing stage: <strong>{{ gap }}</strong></li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p style="font-size:12px; color:#3fb950;">No intermediate attack stage gaps detected; smooth stage progression observed.</p>
+    {% endif %}
+  </div>
+
+  <!-- Alternative Benign Explanations -->
+  <div class="glass-card" style="border-left:4px solid var(--accent-purple);">
+    <div style="font-weight:700; color:#fff; font-size:14px; margin-bottom:8px;">Alternative Benign Hypotheses to Rule Out</div>
+    {% if assessment.explanation.alternative_benign_explanations %}
+      {% for alt in assessment.explanation.alternative_benign_explanations %}
+        <div style="font-size:12px; margin-bottom:8px;">
+          <div style="font-weight:600; color:var(--accent-purple);">&#x25C6; {{ alt.hypothesis }}</div>
+          <div style="color:var(--text-muted); margin:2px 0;">{{ alt.reason }}</div>
+          <div style="font-size:11px; color:#a5d6ff;"><em>Action: {{ alt.verification_step }}</em></div>
+        </div>
+      {% endfor %}
+    {% else %}
+      <p style="font-size:12px; color:var(--text-muted);">Standard anomaly verification procedures apply.</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<!-- Interactive Attack-Path Graph -->
+<div class="glass-card" style="margin-bottom:24px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+    <div>
+      <div style="font-weight:700; color:#fff; font-size:15px;">Attack-Path Graph Visualization</div>
+      <div style="font-size:12px; color:var(--text-muted);">
+        Interactive multi-directed asset &amp; actor graph. Drag nodes to inspect; click edges to reveal supporting evidence.
+      </div>
+    </div>
+    <button class="btn btn-secondary" onclick="viewer.relaxLayout(50); viewer.render();" style="font-size:11px;">
+      &#x21BA; Reset Layout
+    </button>
+  </div>
+
+  <div class="graph-viewport">
+    <canvas id="attackGraphCanvas" class="graph-canvas"></canvas>
+    <div class="graph-legend">
+      <div class="legend-item"><div class="legend-dot" style="background:#00f0ff;"></div> IP</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#a371f7;"></div> User</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#2f81f7;"></div> Host</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#e3b341;"></div> Process</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#3fb950;"></div> File</div>
+    </div>
+  </div>
+
+  <div id="graphInfoPanel" style="margin-top:12px; padding:12px; background:#080b11; border-radius:6px; border:1px solid var(--border-color);">
+    <span style="color:#5c687d; font-size:12px;">Click any graph node or transition edge to inspect supporting evidence.</span>
+  </div>
+</div>
+
+<!-- Affected Assets -->
+<div class="table-container">
+  <div style="padding:14px 20px; border-bottom:1px solid var(--border-color);">
+    <div style="font-weight:700; color:#fff; font-size:14px;">Derived Affected Assets ({{ assets|length }})</div>
+  </div>
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Asset Type</th>
+        <th>Asset Value / Identifier</th>
+        <th>First Seen (UTC)</th>
+        <th>Last Seen (UTC)</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for a in assets %}
+      <tr>
+        <td><span class="badge badge-proposed">{{ a.asset_type }}</span></td>
+        <td style="font-family:var(--font-mono); font-weight:600; color:#fff;">{{ a.asset_value }}</td>
+        <td style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">{{ a.first_seen }}</td>
+        <td style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">{{ a.last_seen }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:16px;">No specific assets isolated.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<!-- Chronological Evidence Timeline -->
+<div class="glass-card" style="margin-bottom:24px;">
+  <div style="font-weight:700; color:#fff; font-size:15px; margin-bottom:4px;">Chronological Evidence Timeline</div>
+  <p style="font-size:12px; color:var(--text-muted); margin-bottom:16px;">
+    All events correlated in this incident. Every row links directly to raw evidence (PRD §10.3).
+  </p>
+
+  <div class="timeline">
+    {% for ev in timeline %}
+    <div class="timeline-item">
+      <div class="timeline-dot"></div>
+      <div class="timeline-card">
+        <div class="timeline-meta">
+          <span>{{ ev.ts_utc }}</span>
+          <span>&bull;</span>
+          <span>Host: <strong>{{ ev.host or "N/A" }}</strong></span>
+          <span>&bull;</span>
+          <span>User: <strong>{{ ev.user or "N/A" }}</strong></span>
+          <span>&bull;</span>
+          <a href="{{ url_for('views.event_detail', event_id=ev.event_id) }}" style="color:var(--accent-cyan); text-decoration:none;">
+            Evidence #{{ ev.event_id }} &rarr;
+          </a>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
+          <span class="badge badge-high">{{ ev.stage or "unclassified" }}</span>
+          <span class="badge badge-{{ ev.classification or 'normal' }}">{{ ev.classification or 'normal' }}</span>
+          <span style="font-weight:600; color:#fff; font-size:13px;">{{ ev.event_type }}</span>
+        </div>
+        <div style="font-size:12px; color:#c5d1e8; word-break:break-all;">
+          {{ ev.message }}
+        </div>
+        {% if ev.reason %}
+        <div style="font-size:11px; color:#8e9bb0; margin-top:4px;">
+          <em>Reason: {{ ev.reason }}</em>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Investigator Review Panel (PRD §10.1 & §10.2) -->
+<div class="glass-card" style="border:1px solid var(--accent-blue);">
+  <div style="font-weight:700; color:#fff; font-size:15px; margin-bottom:6px;">Investigator Validation &amp; Review Panel</div>
+  <p style="font-size:12px; color:var(--text-muted); margin-bottom:16px;">
+    Record official investigative determination. Decisions persist permanently in the audit log (PRD §10.3: rejected incidents stay visible).
+  </p>
+
+  <form id="reviewForm" onsubmit="handleReviewSubmit(event)">
+    <div style="display:flex; gap:16px; margin-bottom:12px;">
+      <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+        <input type="radio" name="decision" value="validated" required>
+        <span class="badge badge-validated">Validate Incident</span>
+      </label>
+      <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+        <input type="radio" name="decision" value="needs_more_evidence">
+        <span class="badge badge-needs_more_evidence">Needs More Evidence</span>
+      </label>
+      <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+        <input type="radio" name="decision" value="rejected">
+        <span class="badge badge-rejected">Reject (False Positive)</span>
+      </label>
+    </div>
+
+    <div style="margin-bottom:12px;">
+      <textarea id="reviewNote" class="form-control" style="width:100%; height:70px;" placeholder="Enter investigator notes, corroborating findings, or false-positive rationale..." required></textarea>
+    </div>
+
+    <button type="submit" class="btn btn-primary">
+      &#x2714; Save Review Decision
+    </button>
+  </form>
+
+  <!-- Review Audit History -->
+  {% if reviews %}
+  <div style="margin-top:20px; padding-top:16px; border-top:1px solid var(--border-color);">
+    <div style="font-weight:600; color:#fff; font-size:13px; margin-bottom:8px;">Previous Review Audit Trail</div>
+    {% for r in reviews %}
+    <div style="font-size:12px; margin-bottom:8px; padding:8px 12px; background:#080b11; border-radius:4px;">
+      <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+        <span><strong>{{ r.reviewer }}</strong> &middot; <span class="badge badge-{{ r.decision }}">{{ r.decision }}</span></span>
+        <span style="color:#5c687d; font-family:var(--font-mono); font-size:11px;">{{ r.created_at }}</span>
+      </div>
+      <div style="color:#c5d1e8;">{{ r.note }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let viewer;
+  document.addEventListener("DOMContentLoaded", function() {
+    viewer = new AttackGraphViewer("attackGraphCanvas", "graphInfoPanel");
+    fetch("{{ url_for('api.get_incident_graph', incident_id=incident.incident_id) }}")
+      .then(res => res.json())
+      .then(data => {
+        viewer.loadGraph(data);
+      })
+      .catch(err => {
+        console.error("Failed to load attack graph:", err);
+      });
+  });
+
+  function handleReviewSubmit(evt) {
+    evt.preventDefault();
+    const decision = document.querySelector('input[name="decision"]:checked').value;
+    const note = document.getElementById("reviewNote").value;
+
+    fetch("{{ url_for('api.submit_review', incident_id=incident.incident_id) }}", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ decision, note })
+    })
+    .then(res => res.json())
+    .then(data => {
+      if (data.success) {
+        alert("Review decision recorded successfully.");
+        location.reload();
+      } else {
+        alert("Error saving review: " + (data.error || "Unknown"));
+      }
+    })
+    .catch(err => {
+      alert("Request failed: " + err);
+    });
+  }
+</script>
+{% endblock %}

@@ -1,0 +1,90 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-forensics"
+version = "0.1.0"
+description = "AI-Based Digital Forensics & Cyber Incident Reconstruction (CSE 415 Phase I/II, Group 13)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+  { name = "Project Group 13", email = "group13@ceconline.edu" },
+]
+
+# ------------------------------------------------------------------
+# Production dependencies (pinned after first successful install)
+# See requirements.lock for the frozen snapshot.
+# ------------------------------------------------------------------
+dependencies = [
+  # Deep learning (CUDA build preferred; CPU build also acceptable)
+  "torch>=2.2.0",
+  "sentence-transformers>=2.7.0",
+  # Classical ML and metrics
+  "scikit-learn>=1.4.0",
+  # Data handling
+  "pandas>=2.2.0",
+  "numpy>=1.26.0",
+  # Web framework
+  "flask>=3.0.0",
+  "werkzeug>=3.0.0",         # password hashing, WSGI utils
+  # Graph analysis
+  "networkx>=3.2",
+  # Configuration
+  "pyyaml>=6.0.1",
+  # Utilities
+  "joblib>=1.3.2",
+  "tqdm>=4.66.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.1.0",
+  "pytest-cov>=5.0.0",
+  "ruff>=0.4.0",
+  "black>=24.4.0",
+]
+
+[project.scripts]
+# Convenience alias: `ai-forensics <cmd>` == `python -m forensics <cmd>`
+ai-forensics = "forensics.__main__:main"
+
+# ------------------------------------------------------------------
+# Tool configuration
+# ------------------------------------------------------------------
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["forensics*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # Pyflakes
+  "I",   # isort
+  "UP",  # pyupgrade
+  "B",   # flake8-bugbear
+  "C4",  # flake8-comprehensions
+  "RUF", # Ruff-native rules
+]
+ignore = [
+  "E501", # line too long (handled by black)
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["forensics"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
+# Ensure ground_truth.json is never imported by detector/correlator code
+# (enforced in test_smoke.py with a static import guard)

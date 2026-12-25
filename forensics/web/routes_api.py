@@ -1,0 +1,622 @@
+"""
+forensics.web.routes_api – REST API Blueprint.
+
+PRD §10.2 API:
+- GET /api/overview
+- GET /api/events
+- GET /api/events/<id>
+- GET /api/incidents
+- GET /api/incidents/<id>
+- GET /api/incidents/<id>/graph
+- POST /api/incidents/<id>/review
+- POST /api/evidence
+- POST /api/runs
+- GET /api/runs/<id>
+- GET /api/incidents/<id>/export
+
+All inputs parameterized; literal substring search only (no regex, preventing ReDoS).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from flask import (
+    Blueprint,
+    current_app,
+    jsonify,
+    request,
+    session,
+)
+from werkzeug.utils import secure_filename
+
+from forensics.config import resolve_path
+from forensics.ingest.ingester import ingest_file
+from forensics.reconstruct.attack_graph import build_attack_graph
+from forensics.web.auth import login_required, role_required
+
+api_bp = Blueprint("api", __name__)
+
+
+def _get_repo():
+    return current_app.extensions["db_repo"]
+
+
+def _get_cfg():
+    return current_app.config.get("FORENSICS_CONFIG", {})
+
+
+# ---------------------------------------------------------------------------
+# Overview Summary Counters
+# ---------------------------------------------------------------------------
+
+@api_bp.route("/overview", methods=["GET"])
+@login_required
+def get_overview():
+    repo = _get_repo()
+    case_id = request.args.get("case_id")
+
+    with repo.connection() as conn:
+        # Event counters
+        where_clause = "WHERE ls.case_id = ?" if case_id else ""
+        params = (case_id,) if case_id else ()
+
+        cur = conn.execute(
+            f"""
+            SELECT COUNT(le.event_id) AS total_events
+            FROM log_event le
+            JOIN log_source ls ON le.source_id = ls.source_id
+            {where_clause};
+            """,
+            params,
+        )
+        total_events = cur.fetchone()["total_events"]
+
+        # Classification counts
+        cur = conn.execute(
+            """
+            SELECT label, COUNT(*) AS count
+            FROM event_classification
+            GROUP BY label;
+            """
+        )
+        class_counts = {r["label"]: r["count"] for r in cur.fetchall()}
+
+        # Incidents by severity
+        inc_where = "WHERE case_id = ?" if case_id else ""
+        cur = conn.execute(
+            f"""
+            SELECT severity, COUNT(*) AS count
+            FROM incident
+            {inc_where}
+            GROUP BY severity;
+            """,
+            params,
+        )
+        severity_counts = {r["severity"]: r["count"] for r in cur.fetchall() if r["severity"]}
+        total_incidents = sum(severity_counts.values())
+
+        # Unique affected assets
+        cur = conn.execute(
+            """
+            SELECT COUNT(DISTINCT asset_value) AS total_assets
+            FROM incident_asset;
+            """
+        )
+        total_assets = cur.fetchone()["total_assets"]
+
+        # Total sources
+        cur = conn.execute(
+            f"SELECT COUNT(*) AS total_sources FROM log_source {where_clause};",
+            params,
+        )
+        total_sources = cur.fetchone()["total_sources"]
+
+    return jsonify({
+        "case_id": case_id or "all",
+        "total_events": total_events,
+        "suspicious_count": class_counts.get("suspicious", 0),
+        "potentially_malicious_count": class_counts.get("potentially_malicious", 0),
+        "normal_count": class_counts.get("normal", 0),
+        "total_incidents": total_incidents,
+        "incidents_by_severity": {
+            "critical": severity_counts.get("critical", 0),
+            "high": severity_counts.get("high", 0),
+            "medium": severity_counts.get("medium", 0),
+            "low": severity_counts.get("low", 0),
+        },
+        "total_assets": total_assets,
+        "total_sources": total_sources,
+        "disclaimer": (
+            "INVESTIGATION LEADS ONLY — requires human validation (PRD §1.3)."
+        ),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Filtered & Paginated Events
+# ---------------------------------------------------------------------------
+
+@api_bp.route("/events", methods=["GET"])
+@login_required
+def list_events():
+    repo = _get_repo()
+    page = max(1, int(request.args.get("page", 1)))
+    limit = min(200, max(10, int(request.args.get("limit", 50))))
+    offset = (page - 1) * limit
+
+    case_id = request.args.get("case_id")
+    host = request.args.get("host")
+    user = request.args.get("user")
+    ip = request.args.get("ip")
+    classification = request.args.get("classification")
+    event_type = request.args.get("event_type")
+    incident_id = request.args.get("incident_id")
+    search = request.args.get("search")
+    start_ts = request.args.get("start_ts")
+    end_ts = request.args.get("end_ts")
+
+    conditions = []
+    params: List[Any] = []
+
+    if case_id:
+        conditions.append("ls.case_id = ?")
+        params.append(case_id)
+    if host:
+        conditions.append("le.host = ?")
+        params.append(host)
+    if user:
+        conditions.append("le.user = ?")
+        params.append(user)
+    if ip:
+        conditions.append("(le.src_ip = ? OR le.dst_ip = ?)")
+        params.extend([ip, ip])
+    if classification:
+        conditions.append("ec.label = ?")
+        params.append(classification)
+    if event_type:
+        conditions.append("le.event_type = ?")
+        params.append(event_type)
+    if incident_id:
+        conditions.append("ie.incident_id = ?")
+        params.append(int(incident_id))
+    if search:
+        # PRD §10.4: Literal match (escaped), no regex to prevent ReDoS
+        conditions.append("(le.message LIKE ? OR le.raw_log LIKE ?)")
+        search_pattern = f"%{search}%"
+        params.extend([search_pattern, search_pattern])
+    if start_ts:
+        conditions.append("le.ts_utc >= ?")
+        params.append(start_ts)
+    if end_ts:
+        conditions.append("le.ts_utc <= ?")
+        params.append(end_ts)
+
+    where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+
+    join_ie = "LEFT JOIN incident_event ie ON le.event_id = ie.event_id" if incident_id else ""
+
+    with repo.connection() as conn:
+        # Count total matching rows
+        count_query = f"""
+            SELECT COUNT(DISTINCT le.event_id) AS total
+            FROM log_event le
+            JOIN log_source ls ON le.source_id = ls.source_id
+            LEFT JOIN event_classification ec ON le.event_id = ec.event_id
+            {join_ie}
+            {where_sql};
+        """
+        total = conn.execute(count_query, params).fetchone()["total"]
+
+        # Fetch page rows
+        data_query = f"""
+            SELECT le.event_id, le.source_id, le.raw_line_no, le.ts_utc,
+                   le.host, le.user, le.src_ip, le.dst_ip, le.event_type,
+                   le.message, ec.label AS classification, ec.reason,
+                   ec.attributed_score, ls.system_name
+            FROM log_event le
+            JOIN log_source ls ON le.source_id = ls.source_id
+            LEFT JOIN event_classification ec ON le.event_id = ec.event_id
+            {join_ie}
+            {where_sql}
+            ORDER BY le.ts_utc ASC, le.event_id ASC
+            LIMIT ? OFFSET ?;
+        """
+        rows = conn.execute(data_query, params + [limit, offset]).fetchall()
+        events = [dict(r) for r in rows]
+
+    return jsonify({
+        "events": events,
+        "page": page,
+        "limit": limit,
+        "total": total,
+        "pages": (total + limit - 1) // limit,
+    })
+
+
+@api_bp.route("/events/<int:event_id>", methods=["GET"])
+@login_required
+def get_event_detail(event_id: int):
+    repo = _get_repo()
+    with repo.connection() as conn:
+        row = conn.execute(
+            """
+            SELECT le.*, ls.case_id, ls.system_name, ls.source_type, ls.file_name,
+                   ec.label AS classification, ec.reason AS classification_reason,
+                   ec.rule_hits_json, ec.attributed_score
+            FROM log_event le
+            JOIN log_source ls ON le.source_id = ls.source_id
+            LEFT JOIN event_classification ec ON le.event_id = ec.event_id
+            WHERE le.event_id = ?;
+            """,
+            (event_id,),
+        ).fetchone()
+
+        if not row:
+            return jsonify({"error": f"Event {event_id} not found"}), 404
+
+        ev = dict(row)
+
+        # Integrity verification check
+        raw_log = ev.get("raw_log", "")
+        computed_hash = hashlib.sha256(raw_log.encode("utf-8")).hexdigest()
+        stored_hash = ev.get("raw_sha256", "")
+        hash_valid = (computed_hash == stored_hash)
+
+        # Containing incident if any
+        inc_row = conn.execute(
+            """
+            SELECT i.incident_id, i.title, i.severity, ie.stage
+            FROM incident_event ie
+            JOIN incident i ON ie.incident_id = i.incident_id
+            WHERE ie.event_id = ?;
+            """,
+            (event_id,),
+        ).fetchone()
+
+    rule_hits = []
+    if ev.get("rule_hits_json"):
+        try:
+            rule_hits = json.loads(ev["rule_hits_json"])
+        except Exception:
+            pass
+
+    return jsonify({
+        "event": ev,
+        "rule_hits": rule_hits,
+        "integrity_check": {
+            "valid": hash_valid,
+            "stored_sha256": stored_hash,
+            "recomputed_sha256": computed_hash,
+        },
+        "incident": dict(inc_row) if inc_row else None,
+    })
+
+
+# ---------------------------------------------------------------------------
+# Incidents List & Detail
+# ---------------------------------------------------------------------------
+
+@api_bp.route("/incidents", methods=["GET"])
+@login_required
+def list_incidents():
+    repo = _get_repo()
+    case_id = request.args.get("case_id")
+    severity = request.args.get("severity")
+    status = request.args.get("status")
+
+    conditions = []
+    params: List[Any] = []
+
+    if case_id:
+        conditions.append("case_id = ?")
+        params.append(case_id)
+    if severity:
+        conditions.append("severity = ?")
+        params.append(severity)
+    if status:
+        conditions.append("status = ?")
+        params.append(status)
+
+    where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+
+    with repo.connection() as conn:
+        cur = conn.execute(
+            f"""
+            SELECT incident_id, run_id, case_id, title, start_ts, end_ts,
+                   severity, risk_score, confidence_score, status, summary, created_at
+            FROM incident
+            {where_sql}
+            ORDER BY
+                CASE severity
+                    WHEN 'critical' THEN 1
+                    WHEN 'high' THEN 2
+                    WHEN 'medium' THEN 3
+                    WHEN 'low' THEN 4
+                    ELSE 5
+                END ASC,
+                risk_score DESC;
+            """,
+            params,
+        )
+        incidents = [dict(r) for r in cur.fetchall()]
+
+    return jsonify({
+        "incidents": incidents,
+        "count": len(incidents),
+    })
+
+
+@api_bp.route("/incidents/<int:incident_id>", methods=["GET"])
+@login_required
+def get_incident_detail(incident_id: int):
+    repo = _get_repo()
+    cfg = _get_cfg()
+
+    with repo.connection() as conn:
+        inc_row = conn.execute(
+            "SELECT * FROM incident WHERE incident_id = ?;",
+            (incident_id,),
+        ).fetchone()
+
+        if not inc_row:
+            return jsonify({"error": f"Incident {incident_id} not found"}), 404
+
+        inc = dict(inc_row)
+
+        # Timeline events
+        events_cur = conn.execute(
+            """
+            SELECT ie.stage, ie.stage_order, le.event_id, le.ts_utc, le.host,
+                   le.user, le.src_ip, le.dst_ip, le.event_type, le.message,
+                   ec.label AS classification, ec.reason
+            FROM incident_event ie
+            JOIN log_event le ON ie.event_id = le.event_id
+            LEFT JOIN event_classification ec ON ie.event_id = ec.event_id
+            WHERE ie.incident_id = ?
+            ORDER BY le.ts_utc ASC, le.event_id ASC;
+            """,
+            (incident_id,),
+        )
+        timeline = [dict(r) for r in events_cur.fetchall()]
+
+        # Assets
+        assets_cur = conn.execute(
+            """
+            SELECT asset_type, asset_value, first_seen, last_seen
+            FROM incident_asset
+            WHERE incident_id = ?
+            ORDER BY asset_type ASC;
+            """,
+            (incident_id,),
+        )
+        assets = [dict(r) for r in assets_cur.fetchall()]
+
+        # Reviews
+        rev_cur = conn.execute(
+            """
+            SELECT review_id, reviewer, decision, note, created_at
+            FROM investigator_review
+            WHERE incident_id = ?
+            ORDER BY created_at DESC;
+            """,
+            (incident_id,),
+        )
+        reviews = [dict(r) for r in rev_cur.fetchall()]
+
+    # Load assessment / explanation JSON artifact if available
+    exp_path = Path("outputs/assess") / f"incident_{incident_id}" / "explanation.json"
+    explanation_data = {}
+    if exp_path.is_file():
+        try:
+            explanation_data = json.loads(exp_path.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+
+    return jsonify({
+        "incident": inc,
+        "timeline": timeline,
+        "assets": assets,
+        "reviews": reviews,
+        "assessment": explanation_data,
+        "disclaimer": (
+            "PROBABLE INTERPRETATION ONLY — requires human validation (PRD §1.3)."
+        ),
+    })
+
+
+@api_bp.route("/incidents/<int:incident_id>/graph", methods=["GET"])
+@login_required
+def get_incident_graph(incident_id: int):
+    """Retrieve NetworkX attack-path graph JSON for the incident."""
+    repo = _get_repo()
+    graph_path = Path("outputs/reconstruct") / f"incident_{incident_id}" / "attack_graph.json"
+
+    if graph_path.is_file():
+        try:
+            data = json.loads(graph_path.read_text(encoding="utf-8"))
+            return jsonify(data)
+        except Exception:
+            pass
+
+    # If file not found, generate dynamically
+    with repo.connection() as conn:
+        row = conn.execute("SELECT run_id FROM incident WHERE incident_id = ?;", (incident_id,)).fetchone()
+        if not row:
+            return jsonify({"error": f"Incident {incident_id} not found"}), 404
+        run_id = row["run_id"]
+
+    try:
+        res = build_attack_graph(
+            incident_id=incident_id,
+            run_id=run_id,
+            db_repo=repo,
+            outputs_dir=Path("outputs/reconstruct"),
+        )
+        graph_data = json.loads(Path(res["json_path"]).read_text(encoding="utf-8"))
+        return jsonify(graph_data)
+    except Exception as e:
+        return jsonify({"error": f"Failed to build graph: {str(e)}"}), 500
+
+
+# ---------------------------------------------------------------------------
+# Investigator Review Submission
+# ---------------------------------------------------------------------------
+
+@api_bp.route("/incidents/<int:incident_id>/review", methods=["POST"])
+@login_required
+@role_required(["investigator", "analyst", "admin"])
+def submit_review(incident_id: int):
+    """
+    Submit an investigator review decision.
+    Allowed decisions: 'validated', 'rejected', 'needs_more_evidence'.
+    """
+    repo = _get_repo()
+    data = request.get_json() or {}
+
+    decision = data.get("decision")
+    note = data.get("note", "").strip()
+    reviewer = session.get("username", "anonymous")
+
+    if decision not in ("validated", "rejected", "needs_more_evidence"):
+        return jsonify({"error": "Invalid decision value"}), 400
+
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    with repo.connection() as conn:
+        # 1. Verify incident exists
+        inc = conn.execute(
+            "SELECT incident_id, title FROM incident WHERE incident_id = ?;",
+            (incident_id,),
+        ).fetchone()
+        if not inc:
+            return jsonify({"error": f"Incident {incident_id} not found"}), 404
+
+        # 2. Insert investigator_review row
+        conn.execute(
+            """
+            INSERT INTO investigator_review (incident_id, reviewer, decision, note, created_at)
+            VALUES (?, ?, ?, ?, ?);
+            """,
+            (incident_id, reviewer, decision, note, now_iso),
+        )
+
+        # 3. Update incident status (rejected incidents stay visible, never deleted per PRD §10.3)
+        conn.execute(
+            "UPDATE incident SET status = ? WHERE incident_id = ?;",
+            (decision, incident_id),
+        )
+
+        # 4. Insert audit_log record
+        repo.insert_audit_log(
+            actor=reviewer,
+            action="REVIEW_INCIDENT",
+            detail=f"Reviewed incident #{incident_id}: decision={decision}, note='{note[:80]}'",
+            conn=conn,
+        )
+
+    return jsonify({
+        "success": True,
+        "incident_id": incident_id,
+        "status": decision,
+        "reviewer": reviewer,
+        "created_at": now_iso,
+    })
+
+
+# ---------------------------------------------------------------------------
+# Evidence Upload & Ingestion
+# ---------------------------------------------------------------------------
+
+@api_bp.route("/evidence", methods=["POST"])
+@login_required
+@role_required(["investigator", "admin"])
+def upload_evidence():
+    """Upload evidence file, preserve with SHA-256, and ingest."""
+    repo = _get_repo()
+    cfg = _get_cfg()
+
+    if "file" not in request.files:
+        return jsonify({"error": "No file uploaded"}), 400
+
+    file = request.files["file"]
+    if not file or not file.filename:
+        return jsonify({"error": "Empty file provided"}), 400
+
+    case_id = request.form.get("case_id", "default_case").strip()
+    source_type = request.form.get("source_type", "syslog_linux").strip()
+    system_name = request.form.get("system_name", "Target-System").strip()
+
+    filename = secure_filename(file.filename)
+    raw_dir = resolve_path(cfg, "raw_data") / case_id
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    dest_path = raw_dir / filename
+
+    file.save(str(dest_path))
+
+    # Run ingestion engine
+    try:
+        res = ingest_file(
+            file_path=dest_path,
+            case_id=case_id,
+            source_type=source_type,
+            system_name=system_name,
+            db_repo=repo,
+        )
+        return jsonify({
+            "success": True,
+            "source_id": res.source_id,
+            "file_name": res.file_name,
+            "file_sha256": res.file_sha256,
+            "lines_ingested": res.lines_ingested,
+            "case_id": case_id,
+        })
+    except Exception as e:
+        return jsonify({"error": f"Ingestion failed: {str(e)}"}), 500
+
+
+# ---------------------------------------------------------------------------
+# Incident Report Export
+# ---------------------------------------------------------------------------
+
+@api_bp.route("/incidents/<int:incident_id>/export", methods=["GET"])
+@login_required
+def export_incident(incident_id: int):
+    """Export reviewable incident report."""
+    repo = _get_repo()
+    with repo.connection() as conn:
+        inc = conn.execute("SELECT * FROM incident WHERE incident_id = ?;", (incident_id,)).fetchone()
+        if not inc:
+            return jsonify({"error": "Not found"}), 404
+
+        events = conn.execute(
+            """
+            SELECT ie.stage, le.ts_utc, le.host, le.user, le.message,
+                   ec.label AS classification, ec.reason
+            FROM incident_event ie
+            JOIN log_event le ON ie.event_id = le.event_id
+            LEFT JOIN event_classification ec ON ie.event_id = ec.event_id
+            WHERE ie.incident_id = ?
+            ORDER BY le.ts_utc ASC;
+            """,
+            (incident_id,),
+        ).fetchall()
+
+        assets = conn.execute(
+            "SELECT * FROM incident_asset WHERE incident_id = ?;",
+            (incident_id,),
+        ).fetchall()
+
+    return jsonify({
+        "incident": dict(inc),
+        "events": [dict(e) for e in events],
+        "assets": [dict(a) for a in assets],
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "disclaimer": (
+            "PROBABLE INTERPRETATION ONLY — requires human investigator validation (PRD §1.3)."
+        ),
+    })

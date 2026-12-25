@@ -1,0 +1,131 @@
+# ============================================================
+# AI-Based Digital Forensics & Cyber Incident Reconstruction
+# Project Group 13, CSE, College of Engineering Cherthala
+# PRD Section 5.3 – Default configuration
+# ============================================================
+# IMPORTANT: An anomaly is an investigation lead, not proof of
+# an attack. Reconstructions are probable interpretations that
+# require human validation (PRD Section 1.3).
+# ============================================================
+
+# Reproducibility seed (non-negotiable: must be 42)
+seed: 42
+
+# ------------------------------------------------------------------
+# File-system paths (all relative to repo root; no hard-coded
+# absolute paths, per PRD Section 4.2)
+# ------------------------------------------------------------------
+paths:
+  raw_data:     data/raw
+  synthetic:    data/synthetic
+  cases:        data/cases
+  models:       models
+  outputs:      outputs
+  db:           forensics/db/forensics.db
+  schema_sql:   forensics/db/schema.sql
+  configs:      configs
+
+# ------------------------------------------------------------------
+# Embedder: "sbert" for production, "hash" for offline/CI
+# ------------------------------------------------------------------
+embedder:
+  type: sbert                    # sbert | hash
+  model_name: all-MiniLM-L6-v2  # d_e = 384, matches paper
+  embedding_dim: 384
+  batch_size: 64
+  cache_dir: outputs/embed_cache
+
+# ------------------------------------------------------------------
+# Sliding-window sequencing (Phase 3)
+# ------------------------------------------------------------------
+window:
+  size: 20      # w = 20 (paper default)
+  stride: 5     # overlap stride
+
+# ------------------------------------------------------------------
+# Chronological train / val / test split ratios
+# ------------------------------------------------------------------
+split:
+  ratios:
+    train: 0.60
+    val:   0.20
+    test:  0.20
+
+# ------------------------------------------------------------------
+# Anomaly threshold selection (Phase 4 / Phase 5)
+# ------------------------------------------------------------------
+threshold:
+  method: f1_labeled      # f1_labeled | percentile
+  percentile: 99
+  n_candidates: 100
+
+# ------------------------------------------------------------------
+# Event correlation (Phase 7)
+# ------------------------------------------------------------------
+correlation:
+  max_gap_s: 3600
+  min_strength: 0.15
+  fan_out_cap: 50
+  idf_high_freq_cap: 100
+  time_decay_halflife_s: 600
+  link_weights:
+    same_user:          0.6
+    same_src_ip:        0.7
+    same_host:          0.4
+    same_process:       0.6
+    same_file:          0.6
+    ip_to_user_pivot:   0.8
+    user_to_host_pivot: 0.7
+    temporal_proximity: 0.2
+
+# ------------------------------------------------------------------
+# Incident reconstruction (Phase 8)
+# ------------------------------------------------------------------
+incident:
+  max_gap_s: 7200
+
+# ------------------------------------------------------------------
+# Risk scoring weights (Phase 9)
+# ------------------------------------------------------------------
+risk:
+  weights:
+    w1: 0.35
+    w2: 0.25
+    w3: 0.20
+    w4: 0.20
+  severity_bands:
+    low:    25
+    medium: 50
+    high:   75
+  asset_criticality:
+    domain_controller: 1.0
+    finance_share:     0.9
+    database_server:   0.8
+    default:           0.3
+
+# ------------------------------------------------------------------
+# Confidence scoring weights (Phase 9)
+# ------------------------------------------------------------------
+confidence:
+  weights:
+    c1: 0.25
+    c2: 0.25
+    c3: 0.20
+    c4: 0.20
+    c5: 0.10
+
+# ------------------------------------------------------------------
+# Flask web server (Phase 10)
+# ------------------------------------------------------------------
+web:
+  host: "127.0.0.1"
+  port: 5000
+  debug: false
+  secret_key_env: FORENSICS_SECRET_KEY
+
+# ------------------------------------------------------------------
+# Logging
+# ------------------------------------------------------------------
+logging:
+  level: INFO
+  format: "%(asctime)s %(levelname)-8s %(name)s - %(message)s"

@@ -1,0 +1,26 @@
+timestamp,host,user,src_ip,event_type,message,label
+2026-10-15T08:00:10Z,linux-core-01,alice,10.0.1.55,LOGIN_SUCCESS,Accepted publickey for alice,normal
+2026-10-15T08:02:15Z,linux-core-01,alice,10.0.1.55,PROCESS_START,bash -l started by alice,normal
+2026-10-15T08:05:00Z,WIN-SRV-02,charlie,10.0.2.14,LOGIN_SUCCESS,Logon successful for charlie,normal
+2026-10-15T08:07:30Z,WIN-SRV-02,charlie,10.0.2.14,FILE_ACCESS,Opened document weekly_report.docx,normal
+2026-10-15T08:10:00Z,linux-core-01,bob,10.0.1.22,LOGIN_SUCCESS,Accepted password for bob,normal
+2026-10-15T08:12:45Z,linux-core-01,bob,10.0.1.22,FILE_ACCESS,Read configuration /etc/hosts,normal
+2026-10-15T08:15:10Z,WIN-SRV-02,SYSTEM,10.0.2.1,PROCESS_START,Service svchost.exe restarted,normal
+2026-10-15T08:18:22Z,linux-core-01,sysadmin,10.0.1.80,PRIVILEGE_CHANGE,sysadmin executed sudo apt update,normal
+2026-10-15T08:20:00Z,WIN-DESK-104,david,10.0.2.78,LOGIN_SUCCESS,Interactive logon david,normal
+2026-10-15T08:25:30Z,linux-core-01,alice,10.0.1.55,NETWORK_CONNECTION,Outbound HTTP GET /status 200,normal
+2026-10-15T08:30:00Z,WIN-SRV-02,svc_app,10.0.2.45,PROCESS_START,Scheduled task AppMaintenance executed,normal
+2026-10-15T08:35:12Z,linux-core-01,backup_user,10.0.1.10,DATA_TRANSFER,Nightly backup sent 2500000000 bytes,normal
+2026-10-15T08:40:00Z,WIN-DESK-104,david,10.0.2.78,FILE_ACCESS,Read presentation slides.pptx,normal
+2026-10-15T08:45:00Z,linux-core-01,alice,10.0.1.55,LOGIN_FAILURE,Password typo for alice from 10.0.1.55,normal
+2026-10-15T08:45:15Z,linux-core-01,alice,10.0.1.55,LOGIN_SUCCESS,Accepted password for alice retry,normal
+2026-10-15T09:00:01Z,linux-core-01,service_admin,198.51.100.45,LOGIN_FAILURE,Failed password for service_admin,anomalous
+2026-10-15T09:00:04Z,linux-core-01,service_admin,198.51.100.45,LOGIN_FAILURE,Failed password for service_admin,anomalous
+2026-10-15T09:00:08Z,linux-core-01,service_admin,198.51.100.45,LOGIN_FAILURE,Failed password for service_admin,anomalous
+2026-10-15T09:00:15Z,linux-core-01,service_admin,198.51.100.45,LOGIN_SUCCESS,Accepted password for service_admin,anomalous
+2026-10-15T09:01:00Z,linux-core-01,service_admin,198.51.100.45,PRIVILEGE_CHANGE,service_admin executed sudo su -,anomalous
+2026-10-15T09:02:10Z,linux-core-01,root,198.51.100.45,PROCESS_START,auditd EXECVE netstat -ant,anomalous
+2026-10-15T09:03:00Z,linux-core-01,root,198.51.100.45,FILE_ACCESS,tar -czf /tmp/exfil.tgz /var/backups/users.db,anomalous
+2026-10-15T09:04:30Z,linux-core-01,root,198.51.100.45,DATA_TRANSFER,Outbound curl 85400000 bytes to 198.51.100.45:443,anomalous
+2026-10-15T09:05:00Z,linux-core-01,root,198.51.100.45,FILE_DELETE,rm -f /var/log/auth.log,anomalous
+2026-10-15T09:10:00Z,linux-core-01,carol,10.0.1.15,LOGIN_SUCCESS,Accepted publickey for carol,normal

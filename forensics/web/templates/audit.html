@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}Audit Trail &middot; Security Log{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Security &amp; Forensic Audit Log</h1>
+    <p class="page-subtitle">Immutable chronological record of evidence imports, investigator review decisions, and authentication events (PRD §10.1).</p>
+  </div>
+</div>
+
+<div class="table-container">
+  <div style="padding:14px 20px; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
+    <div style="font-weight:700; color:#fff; font-size:14px;">Audit Trail Events (Last 200 Actions)</div>
+    <span class="badge badge-high">Administrator Access Only</span>
+  </div>
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Audit ID</th>
+        <th>Timestamp (UTC)</th>
+        <th>Actor / Username</th>
+        <th>Action</th>
+        <th>Detail</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for l in logs %}
+      <tr>
+        <td><code>#{{ l.audit_id }}</code></td>
+        <td style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted); white-space:nowrap;">{{ l.ts }}</td>
+        <td><strong>{{ l.actor }}</strong></td>
+        <td><span class="badge badge-proposed">{{ l.action }}</span></td>
+        <td style="font-size:12px; color:#c5d1e8;">{{ l.detail }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:24px;">No audit records found.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
