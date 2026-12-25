@@ -69,7 +69,7 @@ def _clear_case_analysis_unlocked(db_repo: DatabaseRepository, case_id: str) -> 
             conn.execute(f"DELETE FROM investigator_review WHERE incident_id IN ({placeholders});", inc_ids)
             conn.execute(f"DELETE FROM incident WHERE incident_id IN ({placeholders});", inc_ids)
 
-        # Delete correlation links by run_id (uses ix_corr_link_a/b index instead of 1M-row full scan)
+        # Delete correlation links by run_id (uses ix_corr_link_a/b index; never scan 1M+ rows)
         ev_sub = (
             "SELECT le.event_id FROM log_event le "
             "JOIN log_source ls ON le.source_id = ls.source_id WHERE ls.case_id = ?"
@@ -84,11 +84,6 @@ def _clear_case_analysis_unlocked(db_repo: DatabaseRepository, case_id: str) -> 
         if run_ids:
             r_ph = ",".join("?" for _ in run_ids)
             conn.execute(f"DELETE FROM correlation_link WHERE run_id IN ({r_ph});", run_ids)
-        else:
-            conn.execute(
-                f"DELETE FROM correlation_link WHERE event_a IN ({ev_sub}) OR event_b IN ({ev_sub});",
-                (case_id, case_id),
-            )
         conn.execute(f"DELETE FROM investigator_review WHERE event_id IN ({ev_sub});", (case_id,))
         conn.execute(f"DELETE FROM event_classification WHERE event_id IN ({ev_sub});", (case_id,))
 
