@@ -28,14 +28,14 @@ STAGE_TAXONOMY: List[Dict[str, Any]] = [
     {
         "name": "initial_access",
         "rank": 0,
-        "event_types": {"AUTH_FAILURE", "EXPLOIT_ATTEMPT", "PROBE"},
-        "rule_ids": {"AUTH_FAIL_BURST", "EXTERNAL_IP_CONN"},
+        "event_types": {"AUTH_FAILURE", "LOGIN_FAILURE", "EXPLOIT_ATTEMPT", "PROBE"},
+        "rule_ids": {"AUTH_FAIL_BURST", "EXTERNAL_IP_CONN", "WEB_ATTACK_PROBE"},
         "keywords": ["failed password", "invalid user", "exploit", "scan", "probe"],
     },
     {
         "name": "account_compromise",
         "rank": 1,
-        "event_types": {"AUTH_SUCCESS"},
+        "event_types": {"AUTH_SUCCESS", "LOGIN_SUCCESS"},
         "rule_ids": {"AUTH_FAIL_THEN_SUCCESS", "NEW_SOURCE_IP"},
         "keywords": ["session opened", "accepted password", "logon", "4624"],
     },

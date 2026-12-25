@@ -165,14 +165,22 @@
 
 <!-- Chronological Evidence Timeline -->
 <div class="glass-card" style="margin-bottom:24px;">
-  <div style="font-weight:700; color:#fff; font-size:15px; margin-bottom:4px;">Chronological Evidence Timeline</div>
-  <p style="font-size:12px; color:var(--text-muted); margin-bottom:16px;">
-    All events correlated in this incident. Every row links directly to raw evidence (PRD §10.3).
-  </p>
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+    <div>
+      <div style="font-weight:700; color:#fff; font-size:15px; margin-bottom:2px;">Chronological Evidence Timeline ({{ timeline|length }} events)</div>
+      <p style="font-size:12px; color:var(--text-muted); margin:0;">
+        Correlated events in this incident. Consecutive identical messages are grouped cleanly; every row links to raw evidence (PRD §10.3).
+      </p>
+    </div>
+    <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:#dbe4f3; cursor:pointer;">
+      <input type="checkbox" id="groupRepeatedToggle" checked onchange="toggleTimelineGrouping()">
+      Collapse Repeated Messages
+    </label>
+  </div>
 
-  <div class="timeline">
+  <div class="timeline" id="incidentTimeline">
     {% for ev in timeline %}
-    <div class="timeline-item">
+    <div class="timeline-item" data-msg="{{ ev.message|e }}" data-cls="{{ ev.classification or 'normal' }}">
       <div class="timeline-dot"></div>
       <div class="timeline-card">
         <div class="timeline-meta">
@@ -185,10 +193,11 @@
           <a href="{{ url_for('views.event_detail', event_id=ev.event_id) }}" style="color:var(--accent-cyan); text-decoration:none;">
             Evidence #{{ ev.event_id }} &rarr;
           </a>
+          <span class="repeat-badge pill-tag" style="display:none; margin-left:auto;"></span>
         </div>
         <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
           <span class="badge badge-high">{{ ev.stage or "unclassified" }}</span>
-          <span class="badge badge-{{ ev.classification or 'normal' }}">{{ ev.classification or 'normal' }}</span>
+          <span class="badge badge-{{ 'malicious' if ev.classification == 'potentially_malicious' else (ev.classification or 'normal') }}">{{ ev.classification or 'normal' }}</span>
           <span style="font-weight:600; color:#fff; font-size:13px;">{{ ev.event_type }}</span>
         </div>
         <div style="font-size:12px; color:#c5d1e8; word-break:break-all;">
@@ -258,7 +267,39 @@
 {% block scripts %}
 <script>
   let viewer;
+  function toggleTimelineGrouping() {
+    const collapse = document.getElementById("groupRepeatedToggle")?.checked;
+    const items = Array.from(document.querySelectorAll("#incidentTimeline .timeline-item"));
+    let prevKey = null;
+    let groupHead = null;
+    let groupCount = 0;
+
+    items.forEach(item => {
+      const badge = item.querySelector(".repeat-badge");
+      item.style.display = "";
+      if (badge) badge.style.display = "none";
+
+      if (!collapse) return;
+
+      const key = (item.dataset.msg || "") + "|" + (item.dataset.cls || "");
+      if (key === prevKey && groupHead) {
+        item.style.display = "none";
+        groupCount += 1;
+        const headBadge = groupHead.querySelector(".repeat-badge");
+        if (headBadge) {
+          headBadge.innerText = "\u00d7" + groupCount + " repeated";
+          headBadge.style.display = "inline-block";
+        }
+      } else {
+        prevKey = key;
+        groupHead = item;
+        groupCount = 1;
+      }
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function() {
+    toggleTimelineGrouping();
     viewer = new AttackGraphViewer("attackGraphCanvas", "graphInfoPanel");
     fetch("{{ url_for('api.get_incident_graph', incident_id=incident.incident_id) }}")
       .then(res => res.json())

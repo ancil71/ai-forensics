@@ -119,7 +119,8 @@ def classify_case_events(
     logger.info("Classifying events for case '%s' and run_id '%s'...", case_id, run_id)
 
     # 1. Attribute sequence scores to individual events
-    attributor = ScoreAttributor(db_repo, method="max")
+    attr_method = cfg.get("classify", {}).get("attribution_method", "max")
+    attributor = ScoreAttributor(db_repo, method=attr_method)
     attributions = attributor.attribute_case_scores(case_id, run_id)
 
     # 2. Build user baselines

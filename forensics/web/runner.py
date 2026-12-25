@@ -123,8 +123,13 @@ def _build_adaptive_sequences(
     if min_len < 4:
         return {"window_size": 0, "sequences": [], "source_count": len(sources)}
 
-    w_size = min(preferred_window, max(4, min_len // 2))
-    stride = max(1, min(preferred_stride, max(1, w_size // 4)))
+    # Use tighter windows on smaller real-world uploads so 1 anomaly doesn't taint 20 normal lines
+    if min_len < 200:
+        w_size = min(6, max(4, min_len // 4))
+        stride = 2
+    else:
+        w_size = min(preferred_window, max(4, min_len // 2))
+        stride = max(1, min(preferred_stride, max(1, w_size // 4)))
 
     created_seqs: List[Dict[str, Any]] = []
     with db_repo.connection() as conn:
@@ -134,7 +139,7 @@ def _build_adaptive_sequences(
             n = len(events)
             if n < w_size:
                 continue
-            n_train = max(w_size, int(n * 0.7))
+            n_train = max(w_size, int(n * 0.65))
             for start in range(0, n - w_size + 1, stride):
                 window_ev = events[start : start + w_size]
                 split = "train" if (start + w_size) <= n_train else "test"
@@ -256,6 +261,7 @@ def execute_case_pipeline(
                         X_src = X_src[:cut]
 
                     batch_sz = max(2, min(16, len(X_src)))
+                    n_epochs = 10 if len(X_all) < 120 else 5
                     model, _, _, _ = train_logdlr_model(
                         X_source=X_src,
                         X_target=X_tgt,
@@ -267,15 +273,20 @@ def execute_case_pipeline(
                         n_layers=2,
                         n_heads=8,
                         use_discriminator=use_da,
-                        epochs=4,
+                        epochs=n_epochs,
                         batch_size=batch_sz,
-                        lr=1e-4,
+                        lr=5e-4 if len(X_all) < 120 else 1e-4,
                         seed=seed,
                         log_csv_path=None,
                     )
+                    scores_train = score_sequences_logdlr(model, X_train)
                     scores_all = score_sequences_logdlr(model, X_all)
-                    pct = 90.0 if len(scores_all) < 80 else 95.0
-                    threshold, _ = choose_threshold(scores_all, None, method="percentile", percentile=pct)
+                    # Robust unsupervised threshold calibrated on normal training baseline
+                    med = float(np.median(scores_train))
+                    mad = float(np.median(np.abs(scores_train - med)))
+                    robust_z_th = med + 3.0 * 1.4826 * mad if mad > 1e-9 else med * 1.03
+                    train_p99 = float(np.percentile(scores_train, 99.0))
+                    threshold = max(train_p99, robust_z_th, 1e-6)
                     model_version = f"logdlr_live_w{w_actual}"
 
                 now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -313,10 +324,12 @@ def execute_case_pipeline(
                         rows,
                     )
 
-            # 4. Classify events
+            # 4. Classify events (use mean attribution on live runs to avoid single-window spillover)
             if job_id:
                 _update_job(job_id, stage="Applying forensic & operational rules", progress=70)
-            cls_res = classify_case_events(case_id=case_id, run_id=run_id, db_repo=db_repo, config=cfg or {})
+            live_cfg = dict(cfg or {})
+            live_cfg["classify"] = {**live_cfg.get("classify", {}), "attribution_method": "mean"}
+            cls_res = classify_case_events(case_id=case_id, run_id=run_id, db_repo=db_repo, config=live_cfg)
 
             # 5. Correlate flagged events
             if job_id:
@@ -515,9 +528,9 @@ def _load_real_world_preset_locked(
             _json.dumps({"timestamp": (out_t + timedelta(seconds=12)).strftime("%Y-%m-%dT%H:%M:%SZ"), "host": "postgres-primary", "user": "pg_worker", "src_ip": "10.20.2.40", "event_type": "SERVICE_ERROR", "message": "OOMKilled container postgres-primary CrashLoopBackOff"}),
         ])
         api_lines.extend([
-            _json.dumps({"timestamp": (out_t + timedelta(seconds=15)).strftime("%Y-%m-%dT%H:%M:%SZ"), "host": "checkout-api-01", "user": "svc-checkout", "src_ip": "10.20.1.15", "event_type": "SERVICE_ERROR", "message": "POST /orders status=503 connection refused to postgres-primary"}),
-            _json.dumps({"timestamp": (out_t + timedelta(seconds=20)).strftime("%Y-%m-%dT%H:%M:%SZ"), "host": "checkout-api-01", "user": "svc-checkout", "src_ip": "10.20.1.15", "event_type": "SERVICE_ERROR", "message": "GET /payments status=500 Unhandled exception circuit breaker open"}),
-            _json.dumps({"timestamp": (out_t + timedelta(seconds=25)).strftime("%Y-%m-%dT%H:%M:%SZ"), "host": "checkout-api-01", "user": "svc-checkout", "src_ip": "10.20.1.15", "event_type": "SERVICE_ERROR", "message": "POST /checkout status=504 OutOfMemoryError worker crashed"}),
+            _json.dumps({"timestamp": (out_t + timedelta(seconds=15)).strftime("%Y-%m-%dT%H:%M:%SZ"), "host": "checkout-api-01", "user": "svc-checkout", "src_ip": "10.20.1.15", "dst_ip": "10.20.2.40", "event_type": "SERVICE_ERROR", "message": "POST /orders status=503 connection refused to postgres-primary"}),
+            _json.dumps({"timestamp": (out_t + timedelta(seconds=20)).strftime("%Y-%m-%dT%H:%M:%SZ"), "host": "checkout-api-01", "user": "svc-checkout", "src_ip": "10.20.1.15", "dst_ip": "10.20.2.40", "event_type": "SERVICE_ERROR", "message": "GET /payments status=500 Unhandled exception circuit breaker open"}),
+            _json.dumps({"timestamp": (out_t + timedelta(seconds=25)).strftime("%Y-%m-%dT%H:%M:%SZ"), "host": "checkout-api-01", "user": "svc-checkout", "src_ip": "10.20.1.15", "dst_ip": "10.20.2.40", "event_type": "SERVICE_ERROR", "message": "POST /checkout status=504 OutOfMemoryError worker crashed"}),
         ])
 
         f_a = case_dir / "checkout_api.jsonl"

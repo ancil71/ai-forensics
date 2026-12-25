@@ -392,7 +392,7 @@ class RuleEngine:
             )
 
         # -------------------------------------------------------------
-        # Rule 11: SERVICE_ERROR_BURST (Operational Outage / RCA)
+        # Rule 11: SERVICE_ERROR_BURST / SERVICE_ERROR_EVENT (Operational Outage / RCA)
         # -------------------------------------------------------------
         host_key = str(event.get("host") or "service")
         is_srv_err = event_type == "SERVICE_ERROR" or any(p.search(combined_text) for p in SERVICE_ERROR_PATTERNS)
@@ -409,6 +409,16 @@ class RuleEngine:
                         weight=0.80,
                         details=f"{err_cnt} service errors within 300s on host={host_key}",
                         is_high_weight=True,
+                    )
+                )
+            else:
+                hits.append(
+                    RuleHit(
+                        rule_id="SERVICE_ERROR_EVENT",
+                        description="Critical service failure or HTTP 5xx error detected",
+                        weight=0.60,
+                        details=f"Service error on host={host_key}: '{combined_text[:70]}'",
+                        is_high_weight=False,
                     )
                 )
 
