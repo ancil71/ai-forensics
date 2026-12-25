@@ -5,12 +5,34 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <h1 class="page-title">Forensic Case Overview</h1>
-    <p class="page-subtitle">Investigation leads, multi-source anomaly detections, and probable reconstructions.</p>
+    <div style="display:flex; align-items:center; gap:10px;">
+      <h1 class="page-title">Forensic Case Overview</h1>
+      {% if active_case %}
+        <span class="pill-tag">Case: {{ active_case }}</span>
+      {% endif %}
+      {% if active_run %}
+        <span class="pill-tag" style="color:#a371f7; border-color:rgba(163,113,247,0.35); background:rgba(163,113,247,0.1);">Run: {{ active_run }}</span>
+      {% endif %}
+    </div>
+    <p class="page-subtitle">Multi-source anomaly detection, LogDLR sequence scoring, and probable incident timelines.</p>
   </div>
-  <div>
-    <a href="{{ url_for('views.evidence') }}" class="btn btn-primary">+ Ingest Evidence</a>
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    {% if active_case %}
+      <button id="quickRunBtn" class="btn btn-secondary" onclick="quickRunCase('{{ active_case }}')">
+        &#9654; Re-Run LogDLR Analysis
+      </button>
+    {% endif %}
+    <a href="{{ url_for('views.evidence') }}" class="btn btn-primary">+ Upload Real Logs / Scenarios</a>
   </div>
+</div>
+
+<!-- Live Progress Banner (hidden unless running) -->
+<div id="overviewRunBox" class="glass-card" style="display:none; margin-bottom:20px; border-left:4px solid var(--accent-cyan);">
+  <div style="display:flex; justify-content:space-between; margin-bottom:8px; font-size:13px;">
+    <strong id="overviewRunStage" style="color:#fff;">Starting LogDLR pipeline...</strong>
+    <span id="overviewRunPct" style="font-family:var(--font-mono); color:var(--accent-cyan);">5%</span>
+  </div>
+  <div class="progress-track"><div id="overviewRunBar" class="progress-fill"></div></div>
 </div>
 
 <!-- Stat Cards -->
@@ -18,25 +40,89 @@
   <div class="glass-card">
     <div class="stat-label">Total Log Events</div>
     <div class="stat-number">{{ "{:,}".format(total_events) }}</div>
-    <div style="font-size:11px; color:#5c687d;">Ingested across all sources</div>
+    <div style="font-size:11px; color:#5c687d;">Normalized events in active case</div>
   </div>
 
   <div class="glass-card">
     <div class="stat-label">Suspicious Events</div>
     <div class="stat-number" style="color:var(--sev-medium);">{{ "{:,}".format(suspicious_count) }}</div>
-    <div style="font-size:11px; color:#5c687d;">Heuristic / sequence flagged</div>
+    <div style="font-size:11px; color:#5c687d;">Sequence or heuristic flagged</div>
   </div>
 
   <div class="glass-card">
     <div class="stat-label">Potentially Malicious</div>
     <div class="stat-number" style="color:var(--sev-critical);">{{ "{:,}".format(malicious_count) }}</div>
-    <div style="font-size:11px; color:#5c687d;">High-weight rule correlation</div>
+    <div style="font-size:11px; color:#5c687d;">High-weight rule + score hits</div>
   </div>
 
   <div class="glass-card">
     <div class="stat-label">Probable Incidents</div>
     <div class="stat-number" style="color:var(--accent-cyan);">{{ total_incidents }}</div>
-    <div style="font-size:11px; color:#5c687d;">Correlated graph clusters</div>
+    <div style="font-size:11px; color:#5c687d;">Correlated clusters (latest run)</div>
+  </div>
+</div>
+
+<!-- Visual Analytics Row -->
+<div class="card-grid" style="grid-template-columns: 1.7fr 1fr; margin-bottom:24px;">
+  <div class="glass-card">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <div>
+        <div style="font-weight:700; color:#fff; font-size:14px;">Event &amp; Anomaly Activity Timeline</div>
+        <div style="font-size:11px; color:var(--text-muted);">Normal vs. Suspicious vs. Potentially Malicious volume over time</div>
+      </div>
+      <div style="display:flex; gap:10px; font-size:11px;">
+        <span style="color:#3fb950;">&#9632; Normal</span>
+        <span style="color:#e3b341;">&#9632; Suspicious</span>
+        <span style="color:#ff3366;">&#9632; Malicious</span>
+      </div>
+    </div>
+    <canvas id="timelineChart" style="width:100%; height:210px; display:block;"></canvas>
+    <div id="timelineEmpty" style="display:none; text-align:center; color:var(--text-muted); padding:60px 0; font-size:12px;">
+      No timeline data available for this case yet.
+    </div>
+  </div>
+
+  <div class="glass-card">
+    <div style="font-weight:700; color:#fff; font-size:14px; margin-bottom:4px;">Top Triggered Rules &amp; Hotspots</div>
+    <div style="font-size:11px; color:var(--text-muted); margin-bottom:14px;">Click a host or user to inspect matching events</div>
+
+    {% if analytics and analytics.top_rules %}
+      {% set max_rule = analytics.top_rules[0].count if analytics.top_rules else 1 %}
+      {% for r in analytics.top_rules[:4] %}
+      <div class="mini-bar-row">
+        <div class="mini-bar-head">
+          <span style="font-family:var(--font-mono); font-size:11px;">{{ r.name }}</span>
+          <strong>{{ r.count }}</strong>
+        </div>
+        <div class="mini-bar-track">
+          <div class="mini-bar-fill" style="width:{{ (r.count * 100 / max_rule)|round(1) }}%; background:linear-gradient(90deg, var(--sev-high), var(--sev-critical));"></div>
+        </div>
+      </div>
+      {% endfor %}
+    {% else %}
+      <p style="font-size:12px; color:var(--text-muted); margin-bottom:12px;">No high-weight rule hits in current run.</p>
+    {% endif %}
+
+    {% if analytics and (analytics.top_hosts or analytics.top_users) %}
+      <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--border-color); font-size:11px; color:var(--text-muted);">
+        {% if analytics.top_hosts %}
+        <div style="margin-bottom:6px;">
+          <strong style="color:#fff;">Hotspot Hosts:</strong>
+          {% for h in analytics.top_hosts[:3] %}
+            <a href="{{ url_for('views.events', host=h.name, anomalies_only=1) }}" class="pill-tag" style="text-decoration:none; margin-left:4px;">{{ h.name }} ({{ h.count }})</a>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if analytics.top_users %}
+        <div>
+          <strong style="color:#fff;">Hotspot Users:</strong>
+          {% for u in analytics.top_users[:3] %}
+            <a href="{{ url_for('views.events', user=u.name, anomalies_only=1) }}" class="pill-tag" style="text-decoration:none; margin-left:4px; color:#e3b341; border-color:rgba(227,179,65,0.3);">{{ u.name }} ({{ u.count }})</a>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+    {% endif %}
   </div>
 </div>
 
@@ -44,22 +130,22 @@
 <div class="glass-card" style="margin-bottom:24px;">
   <div style="font-weight:700; color:#fff; font-size:14px; margin-bottom:12px;">Incidents by Severity Band</div>
   <div style="display:flex; gap:16px; flex-wrap:wrap;">
-    <div style="flex:1; min-width:140px; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-critical);">
+    <a href="{{ url_for('views.incidents', severity='critical') }}" style="flex:1; min-width:140px; text-decoration:none; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-critical);">
       <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase;">Critical (&ge; 75)</div>
       <div style="font-size:24px; font-weight:700; color:#fff;">{{ severity_counts.get('critical', 0) }}</div>
-    </div>
-    <div style="flex:1; min-width:140px; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-high);">
+    </a>
+    <a href="{{ url_for('views.incidents', severity='high') }}" style="flex:1; min-width:140px; text-decoration:none; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-high);">
       <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase;">High (&ge; 50)</div>
       <div style="font-size:24px; font-weight:700; color:#fff;">{{ severity_counts.get('high', 0) }}</div>
-    </div>
-    <div style="flex:1; min-width:140px; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-medium);">
+    </a>
+    <a href="{{ url_for('views.incidents', severity='medium') }}" style="flex:1; min-width:140px; text-decoration:none; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-medium);">
       <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase;">Medium (&ge; 25)</div>
       <div style="font-size:24px; font-weight:700; color:#fff;">{{ severity_counts.get('medium', 0) }}</div>
-    </div>
-    <div style="flex:1; min-width:140px; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-low);">
+    </a>
+    <a href="{{ url_for('views.incidents', severity='low') }}" style="flex:1; min-width:140px; text-decoration:none; background:#0d121c; padding:12px; border-radius:6px; border-left:4px solid var(--sev-low);">
       <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase;">Low (&lt; 25)</div>
       <div style="font-size:24px; font-weight:700; color:#fff;">{{ severity_counts.get('low', 0) }}</div>
-    </div>
+    </a>
   </div>
 </div>
 
@@ -67,7 +153,7 @@
 <div class="table-container">
   <div style="padding:16px 20px; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
     <div style="font-weight:700; color:#fff; font-size:15px;">Highest Risk Reconstructed Incidents</div>
-    <a href="{{ url_for('views.incidents') }}" class="btn btn-secondary" style="font-size:12px; padding:4px 10px;">View All &rarr;</a>
+    <a href="{{ url_for('views.incidents') }}" class="btn btn-secondary" style="font-size:12px; padding:4px 10px;">View All ({{ total_incidents }}) &rarr;</a>
   </div>
 
   <table class="data-table">
@@ -75,6 +161,7 @@
       <tr>
         <th>ID</th>
         <th>Title / Probable Progression</th>
+        <th>Events</th>
         <th>Severity</th>
         <th>Risk Score</th>
         <th>Confidence</th>
@@ -87,9 +174,8 @@
       <tr>
         <td><code>#{{ inc.incident_id }}</code></td>
         <td style="font-weight:600; color:#fff;">{{ inc.title or "Untitled Incident" }}</td>
-        <td>
-          <span class="badge badge-{{ inc.severity or 'medium' }}">{{ inc.severity or 'medium' }}</span>
-        </td>
+        <td><span class="pill-tag">{{ inc.event_count or 0 }}</span></td>
+        <td><span class="badge badge-{{ inc.severity or 'medium' }}">{{ inc.severity or 'medium' }}</span></td>
         <td><strong>{{ "%.1f"|format(inc.risk_score or 0.0) }}</strong> / 100</td>
         <td><strong>{{ "%.1f"|format(inc.confidence_score or 0.0) }}</strong> / 100</td>
         <td><span class="badge badge-{{ inc.status }}">{{ inc.status }}</span></td>
@@ -99,8 +185,8 @@
       </tr>
       {% else %}
       <tr>
-        <td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">
-          No incidents reconstructed yet. Run the pipeline to populate findings.
+        <td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">
+          No incidents reconstructed yet. Upload logs or load a practical scenario on the Evidence page.
         </td>
       </tr>
       {% endfor %}
@@ -120,6 +206,7 @@
         <th>System Name</th>
         <th>Source Type</th>
         <th>File Name</th>
+        <th>Events</th>
         <th>File SHA-256</th>
         <th>Imported Timestamp</th>
       </tr>
@@ -131,12 +218,13 @@
         <td><strong>{{ s.system_name }}</strong></td>
         <td><span class="badge badge-proposed">{{ s.source_type }}</span></td>
         <td>{{ s.file_name }}</td>
+        <td>{{ "{:,}".format(s.event_count or 0) }}</td>
         <td><code style="font-size:11px;">{{ s.file_sha256[:16] }}...{{ s.file_sha256[-8:] }}</code></td>
         <td style="color:var(--text-muted); font-size:12px;">{{ s.imported_at }}</td>
       </tr>
       {% else %}
       <tr>
-        <td colspan="6" style="text-align:center; color:var(--text-muted); padding:24px;">
+        <td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">
           No evidence files imported yet.
         </td>
       </tr>
@@ -144,4 +232,133 @@
     </tbody>
   </table>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Render offline HTML5 Canvas stacked bar timeline chart
+  (function() {
+    const data = {{ (analytics.timeline if analytics else []) | tojson }};
+    const canvas = document.getElementById("timelineChart");
+    const emptyMsg = document.getElementById("timelineEmpty");
+    if (!canvas) return;
+    if (!data || data.length === 0) {
+      canvas.style.display = "none";
+      if (emptyMsg) emptyMsg.style.display = "block";
+      return;
+    }
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth || 620;
+    const height = 210;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+
+    const pad = { top: 14, right: 12, bottom: 28, left: 42 };
+    const plotW = width - pad.left - pad.right;
+    const plotH = height - pad.top - pad.bottom;
+
+    let maxTotal = 1;
+    data.forEach(d => {
+      const t = (d.normal || 0) + (d.suspicious || 0) + (d.malicious || 0);
+      if (t > maxTotal) maxTotal = t;
+    });
+
+    // Horizontal grid
+    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    ctx.fillStyle = "#6c7a93";
+    ctx.font = "10px monospace";
+    for (let i = 0; i <= 4; i++) {
+      const y = pad.top + (plotH * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(width - pad.right, y);
+      ctx.stroke();
+      const val = Math.round(maxTotal * (1 - i / 4));
+      ctx.fillText(String(val), 4, y + 3);
+    }
+
+    const barSlot = plotW / data.length;
+    const barW = Math.max(4, Math.min(28, barSlot * 0.68));
+    const stepLabel = Math.max(1, Math.ceil(data.length / 6));
+
+    data.forEach((d, idx) => {
+      const x = pad.left + idx * barSlot + (barSlot - barW) / 2;
+      const nH = ((d.normal || 0) / maxTotal) * plotH;
+      const sH = ((d.suspicious || 0) / maxTotal) * plotH;
+      const mH = ((d.malicious || 0) / maxTotal) * plotH;
+
+      let curY = pad.top + plotH;
+      if (nH > 0) {
+        ctx.fillStyle = "rgba(63, 185, 80, 0.45)";
+        ctx.fillRect(x, curY - nH, barW, nH);
+        curY -= nH;
+      }
+      if (sH > 0) {
+        ctx.fillStyle = "#e3b341";
+        ctx.fillRect(x, curY - sH, barW, sH);
+        curY -= sH;
+      }
+      if (mH > 0) {
+        ctx.fillStyle = "#ff3366";
+        ctx.fillRect(x, curY - mH, barW, mH);
+      }
+
+      if (idx % stepLabel === 0) {
+        const lbl = (d.bucket || "").slice(5).replace("T", " ") + "h";
+        ctx.fillStyle = "#8e9bb0";
+        ctx.fillText(lbl, x, height - 8);
+      }
+    });
+  })();
+
+  function quickRunCase(caseId) {
+    const btn = document.getElementById("quickRunBtn");
+    const box = document.getElementById("overviewRunBox");
+    const stageEl = document.getElementById("overviewRunStage");
+    const pctEl = document.getElementById("overviewRunPct");
+    const barEl = document.getElementById("overviewRunBar");
+
+    if (btn) btn.disabled = true;
+    box.style.display = "block";
+    barEl.style.width = "10%";
+
+    fetch("{{ url_for('api.trigger_run') }}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ case_id: caseId, model_choice: "logdlr", embed_mode: "fast", replace_previous: true })
+    })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.success || !data.job_id) {
+        alert("Run failed: " + (data.error || "Unknown error"));
+        if (btn) btn.disabled = false;
+        return;
+      }
+      const timer = setInterval(() => {
+        fetch("/api/runs/" + data.job_id)
+          .then(r => r.json())
+          .then(job => {
+            stageEl.innerText = job.stage || "Running...";
+            pctEl.innerText = (job.progress || 0) + "%";
+            barEl.style.width = (job.progress || 0) + "%";
+            if (job.status === "completed") {
+              clearInterval(timer);
+              location.reload();
+            } else if (job.status === "failed") {
+              clearInterval(timer);
+              alert("Analysis failed: " + (job.error || "Unknown error"));
+              if (btn) btn.disabled = false;
+            }
+          });
+      }, 900);
+    })
+    .catch(err => {
+      alert("Request failed: " + err);
+      if (btn) btn.disabled = false;
+    });
+  }
+</script>
 {% endblock %}

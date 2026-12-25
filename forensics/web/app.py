@@ -81,15 +81,21 @@ def create_app(
     def inject_template_globals():
         # Model info for persistent banner
         model_version = "LogDLR-T (Transformer Autoencoder + GRL)"
-        threshold_info = "Adaptive F1 Thresholding"
+        threshold_info = "Adaptive Thresholding"
+        cases_list = []
+        active_case = session.get("active_case_id")
         try:
+            from forensics.web.queries import list_cases
             with db_repo.connection() as conn:
+                cases_list = list_cases(conn)
+                if (not active_case or active_case not in {c["case_id"] for c in cases_list}) and cases_list:
+                    active_case = cases_list[0]["case_id"]
                 m_row = conn.execute(
                     "SELECT model_version, model_type, threshold FROM model_registry ORDER BY trained_at DESC LIMIT 1;"
                 ).fetchone()
                 if m_row:
                     model_version = f"{m_row['model_type']} ({m_row['model_version']})"
-                    if m_row['threshold']:
+                    if m_row["threshold"] is not None:
                         threshold_info = f"Threshold = {m_row['threshold']:.4f}"
         except Exception:
             pass
@@ -99,6 +105,8 @@ def create_app(
             "csrf_token": session.get("csrf_token", ""),
             "model_version": model_version,
             "threshold_info": threshold_info,
+            "all_cases": cases_list,
+            "active_case_id": active_case,
             "forensic_notice": (
                 "INVESTIGATION LEAD ONLY — NOT PROOF OF AN ATTACK (PRD §1.3). "
                 "Human investigator validation required."

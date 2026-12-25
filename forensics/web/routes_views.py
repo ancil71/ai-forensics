@@ -33,6 +33,7 @@ from flask import (
 from werkzeug.security import check_password_hash
 
 from forensics.web.auth import login_required, role_required
+from forensics.web.queries import get_case_analytics, resolve_case_and_run
 
 views_bp = Blueprint("views", __name__)
 
@@ -106,37 +107,124 @@ def logout():
 
 
 # ---------------------------------------------------------------------------
-# Dashboard Overview
+# Case Switching & Dashboard Overview
 # ---------------------------------------------------------------------------
+
+@views_bp.route("/switch-case")
+@login_required
+def switch_case():
+    case_id = request.args.get("case_id", "").strip()
+    if case_id:
+        session["active_case_id"] = case_id
+    next_url = request.args.get("next") or url_for("views.overview")
+    return redirect(next_url)
+
 
 @views_bp.route("/")
 @views_bp.route("/overview")
 @login_required
 def overview():
     repo = _get_repo()
-    with repo.connection() as conn:
-        # Counters
-        total_events = conn.execute("SELECT COUNT(*) AS c FROM log_event;").fetchone()["c"]
-        suspicious = conn.execute("SELECT COUNT(*) AS c FROM event_classification WHERE label = 'suspicious';").fetchone()["c"]
-        malicious = conn.execute("SELECT COUNT(*) AS c FROM event_classification WHERE label = 'potentially_malicious';").fetchone()["c"]
+    req_case = request.args.get("case_id")
+    if req_case:
+        session["active_case_id"] = req_case
 
-        # Incidents by severity
-        inc_rows = conn.execute("SELECT severity, COUNT(*) AS c FROM incident GROUP BY severity;").fetchall()
+    with repo.connection() as conn:
+        ctx = resolve_case_and_run(
+            conn,
+            requested_case=req_case,
+            requested_run=request.args.get("run_id"),
+            session_case=session.get("active_case_id"),
+        )
+        active_case = ctx["active_case"]
+        active_run = ctx["active_run"]
+        if active_case:
+            session["active_case_id"] = active_case
+
+        case_where = "WHERE ls.case_id = ?" if active_case else ""
+        case_params: List[Any] = [active_case] if active_case else []
+
+        total_events = conn.execute(
+            f"""
+            SELECT COUNT(*) AS c
+            FROM log_event le
+            JOIN log_source ls ON le.source_id = ls.source_id
+            {case_where};
+            """,
+            case_params,
+        ).fetchone()["c"]
+
+        # Classification counts strictly scoped to active_case & active_run
+        cls_conds: List[str] = []
+        cls_params: List[Any] = []
+        if active_case:
+            cls_conds.append("ls.case_id = ?")
+            cls_params.append(active_case)
+        if active_run:
+            cls_conds.append("ec.run_id = ?")
+            cls_params.append(active_run)
+        cls_where = ("WHERE " + " AND ".join(cls_conds)) if cls_conds else ""
+
+        cls_rows = conn.execute(
+            f"""
+            SELECT ec.label, COUNT(DISTINCT ec.event_id) AS c
+            FROM event_classification ec
+            JOIN log_event le ON ec.event_id = le.event_id
+            JOIN log_source ls ON le.source_id = ls.source_id
+            {cls_where}
+            GROUP BY ec.label;
+            """,
+            cls_params,
+        ).fetchall()
+        cls_map = {r["label"]: r["c"] for r in cls_rows}
+        suspicious = cls_map.get("suspicious", 0)
+        malicious = cls_map.get("potentially_malicious", 0)
+
+        # Incidents strictly scoped to active_case & active_run
+        inc_conds: List[str] = []
+        inc_params: List[Any] = []
+        if active_case:
+            inc_conds.append("case_id = ?")
+            inc_params.append(active_case)
+        if active_run:
+            inc_conds.append("run_id = ?")
+            inc_params.append(active_run)
+        inc_where = ("WHERE " + " AND ".join(inc_conds)) if inc_conds else ""
+
+        inc_rows = conn.execute(
+            f"SELECT severity, COUNT(*) AS c FROM incident {inc_where} GROUP BY severity;",
+            inc_params,
+        ).fetchall()
         severity_counts = {r["severity"]: r["c"] for r in inc_rows if r["severity"]}
         total_incidents = sum(severity_counts.values())
 
-        # Recent incidents
         recent_incidents = conn.execute(
-            """
-            SELECT incident_id, title, severity, risk_score, confidence_score, status, start_ts, end_ts
-            FROM incident
-            ORDER BY risk_score DESC
-            LIMIT 5;
-            """
+            f"""
+            SELECT i.incident_id, i.title, i.severity, i.risk_score, i.confidence_score,
+                   i.status, i.start_ts, i.end_ts, COUNT(ie.event_id) AS event_count
+            FROM incident i
+            LEFT JOIN incident_event ie ON i.incident_id = ie.incident_id
+            {inc_where.replace('case_id', 'i.case_id').replace('run_id', 'i.run_id')}
+            GROUP BY i.incident_id
+            ORDER BY i.risk_score DESC
+            LIMIT 8;
+            """,
+            inc_params,
         ).fetchall()
 
-        # Sources
-        sources = conn.execute("SELECT * FROM log_source ORDER BY imported_at DESC;").fetchall()
+        sources = conn.execute(
+            f"""
+            SELECT ls.*, COUNT(le.event_id) AS event_count
+            FROM log_source ls
+            LEFT JOIN log_event le ON ls.source_id = le.source_id
+            {case_where}
+            GROUP BY ls.source_id
+            ORDER BY ls.imported_at DESC;
+            """,
+            case_params,
+        ).fetchall()
+
+        analytics = get_case_analytics(conn, active_case, active_run)
 
     return render_template(
         "overview.html",
@@ -147,6 +235,11 @@ def overview():
         severity_counts=severity_counts,
         recent_incidents=[dict(r) for r in recent_incidents],
         sources=[dict(s) for s in sources],
+        active_case=active_case,
+        active_run=active_run,
+        cases=ctx["cases"],
+        runs=ctx["runs"],
+        analytics=analytics,
     )
 
 
@@ -160,34 +253,58 @@ def incidents():
     repo = _get_repo()
     severity = request.args.get("severity")
     status = request.args.get("status")
-
-    conditions = []
-    params: List[Any] = []
-    if severity:
-        conditions.append("severity = ?")
-        params.append(severity)
-    if status:
-        conditions.append("status = ?")
-        params.append(status)
-
-    where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    search = request.args.get("search", "").strip()
+    req_case = request.args.get("case_id")
+    req_run = request.args.get("run_id")
 
     with repo.connection() as conn:
+        ctx = resolve_case_and_run(
+            conn,
+            requested_case=req_case,
+            requested_run=req_run,
+            session_case=session.get("active_case_id"),
+        )
+        active_case = ctx["active_case"]
+        active_run = ctx["active_run"] if req_run != "all" else None
+
+        conditions = []
+        params: List[Any] = []
+        if active_case:
+            conditions.append("i.case_id = ?")
+            params.append(active_case)
+        if active_run:
+            conditions.append("i.run_id = ?")
+            params.append(active_run)
+        if severity:
+            conditions.append("i.severity = ?")
+            params.append(severity)
+        if status:
+            conditions.append("i.status = ?")
+            params.append(status)
+        if search:
+            conditions.append("(i.title LIKE ? OR i.summary LIKE ?)")
+            params.extend([f"%{search}%", f"%{search}%"])
+
+        where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+
         rows = conn.execute(
             f"""
-            SELECT incident_id, run_id, case_id, title, start_ts, end_ts,
-                   severity, risk_score, confidence_score, status, summary
-            FROM incident
+            SELECT i.incident_id, i.run_id, i.case_id, i.title, i.start_ts, i.end_ts,
+                   i.severity, i.risk_score, i.confidence_score, i.status, i.summary,
+                   COUNT(ie.event_id) AS event_count
+            FROM incident i
+            LEFT JOIN incident_event ie ON i.incident_id = ie.incident_id
             {where_sql}
+            GROUP BY i.incident_id
             ORDER BY
-                CASE severity
+                CASE i.severity
                     WHEN 'critical' THEN 1
                     WHEN 'high' THEN 2
                     WHEN 'medium' THEN 3
                     WHEN 'low' THEN 4
                     ELSE 5
                 END ASC,
-                risk_score DESC;
+                i.risk_score DESC;
             """,
             params,
         ).fetchall()
@@ -197,6 +314,10 @@ def incidents():
         incidents=[dict(r) for r in rows],
         current_severity=severity,
         current_status=status,
+        search=search,
+        active_case=active_case,
+        active_run=active_run,
+        runs=ctx["runs"],
     )
 
 
@@ -210,7 +331,7 @@ def incident_detail(incident_id: int):
             flash("Incident not found", "error")
             return redirect(url_for("views.incidents"))
 
-        # Timeline
+        # Timeline (join classification strictly by the incident's own run_id)
         timeline = conn.execute(
             """
             SELECT ie.stage, ie.stage_order, le.event_id, le.ts_utc, le.host,
@@ -218,11 +339,12 @@ def incident_detail(incident_id: int):
                    ec.label AS classification, ec.reason
             FROM incident_event ie
             JOIN log_event le ON ie.event_id = le.event_id
-            LEFT JOIN event_classification ec ON ie.event_id = ec.event_id
+            LEFT JOIN event_classification ec
+                   ON ie.event_id = ec.event_id AND ec.run_id = ?
             WHERE ie.incident_id = ?
             ORDER BY le.ts_utc ASC, le.event_id ASC;
             """,
-            (incident_id,),
+            (inc["run_id"], incident_id),
         ).fetchall()
 
         # Assets
@@ -272,54 +394,81 @@ def events():
     classification = request.args.get("classification")
     host = request.args.get("host")
     user = request.args.get("user")
-
-    conditions = []
-    params: List[Any] = []
-
-    if search:
-        conditions.append("(le.message LIKE ? OR le.raw_log LIKE ?)")
-        params.extend([f"%{search}%", f"%{search}%"])
-    if classification:
-        conditions.append("ec.label = ?")
-        params.append(classification)
-    if host:
-        conditions.append("le.host = ?")
-        params.append(host)
-    if user:
-        conditions.append("le.user = ?")
-        params.append(user)
-
-    where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    anomalies_only = request.args.get("anomalies_only") == "1"
 
     with repo.connection() as conn:
+        ctx = resolve_case_and_run(
+            conn,
+            requested_case=request.args.get("case_id"),
+            requested_run=request.args.get("run_id"),
+            session_case=session.get("active_case_id"),
+        )
+        active_case = ctx["active_case"]
+        active_run = ctx["active_run"]
+
+        conditions = []
+        params: List[Any] = []
+
+        if active_case:
+            conditions.append("ls.case_id = ?")
+            params.append(active_case)
+        if search:
+            conditions.append("(le.message LIKE ? OR le.raw_log LIKE ?)")
+            params.extend([f"%{search}%", f"%{search}%"])
+        if classification:
+            conditions.append("ec.label = ?")
+            params.append(classification)
+        elif anomalies_only:
+            conditions.append("ec.label IN ('suspicious', 'potentially_malicious')")
+        if host:
+            conditions.append("le.host = ?")
+            params.append(host)
+        if user:
+            conditions.append("le.user = ?")
+            params.append(user)
+
+        where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+
+        ec_join = "LEFT JOIN event_classification ec ON le.event_id = ec.event_id"
+        ec_params: List[Any] = []
+        if active_run:
+            ec_join += " AND ec.run_id = ?"
+            ec_params.append(active_run)
+
         count_q = f"""
-            SELECT COUNT(*) AS total
+            SELECT COUNT(DISTINCT le.event_id) AS total
             FROM log_event le
-            LEFT JOIN event_classification ec ON le.event_id = ec.event_id
+            JOIN log_source ls ON le.source_id = ls.source_id
+            {ec_join}
             {where_sql};
         """
-        total = conn.execute(count_q, params).fetchone()["total"]
+        total = conn.execute(count_q, ec_params + params).fetchone()["total"]
 
         data_q = f"""
             SELECT le.event_id, le.ts_utc, le.host, le.user, le.src_ip,
-                   le.event_type, le.message, ec.label AS classification,
-                   ec.reason, ec.attributed_score
+                   le.event_type, le.message, ls.system_name,
+                   ec.label AS classification, ec.reason, ec.attributed_score
             FROM log_event le
-            LEFT JOIN event_classification ec ON le.event_id = ec.event_id
+            JOIN log_source ls ON le.source_id = ls.source_id
+            {ec_join}
             {where_sql}
+            GROUP BY le.event_id
             ORDER BY le.ts_utc ASC, le.event_id ASC
             LIMIT ? OFFSET ?;
         """
-        rows = conn.execute(data_q, params + [limit, offset]).fetchall()
+        rows = conn.execute(data_q, ec_params + params + [limit, offset]).fetchall()
 
     return render_template(
         "events.html",
         events=[dict(r) for r in rows],
         page=page,
         total=total,
-        pages=(total + limit - 1) // limit,
+        pages=max(1, (total + limit - 1) // limit),
         search=search,
         current_classification=classification,
+        anomalies_only=anomalies_only,
+        active_case=active_case,
+        active_run=active_run,
     )
 
 
@@ -336,7 +485,9 @@ def event_detail(event_id: int):
             FROM log_event le
             JOIN log_source ls ON le.source_id = ls.source_id
             LEFT JOIN event_classification ec ON le.event_id = ec.event_id
-            WHERE le.event_id = ?;
+            WHERE le.event_id = ?
+            ORDER BY ec.classification_id DESC
+            LIMIT 1;
             """,
             (event_id,),
         ).fetchone()
@@ -359,7 +510,9 @@ def event_detail(event_id: int):
             SELECT i.incident_id, i.title, i.severity, ie.stage
             FROM incident_event ie
             JOIN incident i ON ie.incident_id = i.incident_id
-            WHERE ie.event_id = ?;
+            WHERE ie.event_id = ?
+            ORDER BY i.incident_id DESC
+            LIMIT 1;
             """,
             (event_id,),
         ).fetchone()
@@ -390,10 +543,26 @@ def event_detail(event_id: int):
 def evidence():
     repo = _get_repo()
     with repo.connection() as conn:
+        ctx = resolve_case_and_run(
+            conn,
+            requested_case=request.args.get("case_id"),
+            session_case=session.get("active_case_id"),
+        )
         sources = conn.execute(
-            "SELECT * FROM log_source ORDER BY imported_at DESC;"
+            """
+            SELECT ls.*, COUNT(le.event_id) AS event_count
+            FROM log_source ls
+            LEFT JOIN log_event le ON ls.source_id = le.source_id
+            GROUP BY ls.source_id
+            ORDER BY ls.imported_at DESC;
+            """
         ).fetchall()
-    return render_template("evidence.html", sources=[dict(s) for s in sources])
+    return render_template(
+        "evidence.html",
+        sources=[dict(s) for s in sources],
+        cases=ctx["cases"],
+        active_case=ctx["active_case"],
+    )
 
 
 # ---------------------------------------------------------------------------

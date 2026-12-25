@@ -38,6 +38,14 @@ from forensics.config import resolve_path
 from forensics.ingest.ingester import ingest_file
 from forensics.reconstruct.attack_graph import build_attack_graph
 from forensics.web.auth import login_required, role_required
+from forensics.web.queries import resolve_case_and_run
+from forensics.web.runner import (
+    delete_case_completely,
+    execute_case_pipeline,
+    get_run_job,
+    load_real_world_preset,
+    start_background_run,
+)
 
 api_bp = Blueprint("api", __name__)
 
@@ -58,12 +66,20 @@ def _get_cfg():
 @login_required
 def get_overview():
     repo = _get_repo()
-    case_id = request.args.get("case_id")
+    req_case = request.args.get("case_id")
 
     with repo.connection() as conn:
-        # Event counters
+        ctx = resolve_case_and_run(
+            conn,
+            requested_case=req_case,
+            requested_run=request.args.get("run_id"),
+            session_case=session.get("active_case_id"),
+        )
+        case_id = ctx["active_case"]
+        run_id = ctx["active_run"]
+
         where_clause = "WHERE ls.case_id = ?" if case_id else ""
-        params = (case_id,) if case_id else ()
+        params: tuple = (case_id,) if case_id else ()
 
         cur = conn.execute(
             f"""
@@ -76,18 +92,39 @@ def get_overview():
         )
         total_events = cur.fetchone()["total_events"]
 
-        # Classification counts
+        cls_conds = []
+        cls_params: List[Any] = []
+        if case_id:
+            cls_conds.append("ls.case_id = ?")
+            cls_params.append(case_id)
+        if run_id:
+            cls_conds.append("ec.run_id = ?")
+            cls_params.append(run_id)
+        cls_where = ("WHERE " + " AND ".join(cls_conds)) if cls_conds else ""
+
         cur = conn.execute(
-            """
-            SELECT label, COUNT(*) AS count
-            FROM event_classification
-            GROUP BY label;
-            """
+            f"""
+            SELECT ec.label, COUNT(DISTINCT ec.event_id) AS count
+            FROM event_classification ec
+            JOIN log_event le ON ec.event_id = le.event_id
+            JOIN log_source ls ON le.source_id = ls.source_id
+            {cls_where}
+            GROUP BY ec.label;
+            """,
+            cls_params,
         )
         class_counts = {r["label"]: r["count"] for r in cur.fetchall()}
 
-        # Incidents by severity
-        inc_where = "WHERE case_id = ?" if case_id else ""
+        inc_conds = []
+        inc_params: List[Any] = []
+        if case_id:
+            inc_conds.append("case_id = ?")
+            inc_params.append(case_id)
+        if run_id:
+            inc_conds.append("run_id = ?")
+            inc_params.append(run_id)
+        inc_where = ("WHERE " + " AND ".join(inc_conds)) if inc_conds else ""
+
         cur = conn.execute(
             f"""
             SELECT severity, COUNT(*) AS count
@@ -95,29 +132,31 @@ def get_overview():
             {inc_where}
             GROUP BY severity;
             """,
-            params,
+            inc_params,
         )
         severity_counts = {r["severity"]: r["count"] for r in cur.fetchall() if r["severity"]}
         total_incidents = sum(severity_counts.values())
 
-        # Unique affected assets
         cur = conn.execute(
-            """
-            SELECT COUNT(DISTINCT asset_value) AS total_assets
-            FROM incident_asset;
-            """
+            f"""
+            SELECT COUNT(DISTINCT ia.asset_value) AS total_assets
+            FROM incident_asset ia
+            JOIN incident i ON ia.incident_id = i.incident_id
+            {inc_where.replace('case_id', 'i.case_id').replace('run_id', 'i.run_id')};
+            """,
+            inc_params,
         )
         total_assets = cur.fetchone()["total_assets"]
 
-        # Total sources
         cur = conn.execute(
-            f"SELECT COUNT(*) AS total_sources FROM log_source {where_clause};",
+            f"SELECT COUNT(*) AS total_sources FROM log_source ls {where_clause};",
             params,
         )
         total_sources = cur.fetchone()["total_sources"]
 
     return jsonify({
         "case_id": case_id or "all",
+        "run_id": run_id,
         "total_events": total_events,
         "suspicious_count": class_counts.get("suspicious", 0),
         "potentially_malicious_count": class_counts.get("potentially_malicious", 0),
@@ -201,16 +240,29 @@ def list_events():
     join_ie = "LEFT JOIN incident_event ie ON le.event_id = ie.event_id" if incident_id else ""
 
     with repo.connection() as conn:
+        ctx = resolve_case_and_run(
+            conn,
+            requested_case=case_id,
+            requested_run=request.args.get("run_id"),
+            session_case=session.get("active_case_id"),
+        )
+        active_run = ctx["active_run"]
+        ec_join = "LEFT JOIN event_classification ec ON le.event_id = ec.event_id"
+        ec_params: List[Any] = []
+        if active_run:
+            ec_join += " AND ec.run_id = ?"
+            ec_params.append(active_run)
+
         # Count total matching rows
         count_query = f"""
             SELECT COUNT(DISTINCT le.event_id) AS total
             FROM log_event le
             JOIN log_source ls ON le.source_id = ls.source_id
-            LEFT JOIN event_classification ec ON le.event_id = ec.event_id
+            {ec_join}
             {join_ie}
             {where_sql};
         """
-        total = conn.execute(count_query, params).fetchone()["total"]
+        total = conn.execute(count_query, ec_params + params).fetchone()["total"]
 
         # Fetch page rows
         data_query = f"""
@@ -220,13 +272,14 @@ def list_events():
                    ec.attributed_score, ls.system_name
             FROM log_event le
             JOIN log_source ls ON le.source_id = ls.source_id
-            LEFT JOIN event_classification ec ON le.event_id = ec.event_id
+            {ec_join}
             {join_ie}
             {where_sql}
+            GROUP BY le.event_id
             ORDER BY le.ts_utc ASC, le.event_id ASC
             LIMIT ? OFFSET ?;
         """
-        rows = conn.execute(data_query, params + [limit, offset]).fetchall()
+        rows = conn.execute(data_query, ec_params + params + [limit, offset]).fetchall()
         events = [dict(r) for r in rows]
 
     return jsonify({
@@ -251,7 +304,9 @@ def get_event_detail(event_id: int):
             FROM log_event le
             JOIN log_source ls ON le.source_id = ls.source_id
             LEFT JOIN event_classification ec ON le.event_id = ec.event_id
-            WHERE le.event_id = ?;
+            WHERE le.event_id = ?
+            ORDER BY ec.classification_id DESC
+            LIMIT 1;
             """,
             (event_id,),
         ).fetchone()
@@ -273,7 +328,9 @@ def get_event_detail(event_id: int):
             SELECT i.incident_id, i.title, i.severity, ie.stage
             FROM incident_event ie
             JOIN incident i ON ie.incident_id = i.incident_id
-            WHERE ie.event_id = ?;
+            WHERE ie.event_id = ?
+            ORDER BY i.incident_id DESC
+            LIMIT 1;
             """,
             (event_id,),
         ).fetchone()
@@ -306,25 +363,38 @@ def get_event_detail(event_id: int):
 def list_incidents():
     repo = _get_repo()
     case_id = request.args.get("case_id")
+    run_id = request.args.get("run_id")
     severity = request.args.get("severity")
     status = request.args.get("status")
 
-    conditions = []
-    params: List[Any] = []
-
-    if case_id:
-        conditions.append("case_id = ?")
-        params.append(case_id)
-    if severity:
-        conditions.append("severity = ?")
-        params.append(severity)
-    if status:
-        conditions.append("status = ?")
-        params.append(status)
-
-    where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
-
     with repo.connection() as conn:
+        ctx = resolve_case_and_run(
+            conn,
+            requested_case=case_id,
+            requested_run=run_id,
+            session_case=session.get("active_case_id"),
+        )
+        active_case = ctx["active_case"]
+        active_run = ctx["active_run"] if run_id != "all" else None
+
+        conditions = []
+        params: List[Any] = []
+
+        if active_case:
+            conditions.append("case_id = ?")
+            params.append(active_case)
+        if active_run:
+            conditions.append("run_id = ?")
+            params.append(active_run)
+        if severity:
+            conditions.append("severity = ?")
+            params.append(severity)
+        if status:
+            conditions.append("status = ?")
+            params.append(status)
+
+        where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+
         cur = conn.execute(
             f"""
             SELECT incident_id, run_id, case_id, title, start_ts, end_ts,
@@ -348,6 +418,8 @@ def list_incidents():
     return jsonify({
         "incidents": incidents,
         "count": len(incidents),
+        "case_id": active_case,
+        "run_id": active_run,
     })
 
 
@@ -547,18 +619,18 @@ def upload_evidence():
     if not file or not file.filename:
         return jsonify({"error": "Empty file provided"}), 400
 
-    case_id = request.form.get("case_id", "default_case").strip()
-    source_type = request.form.get("source_type", "syslog_linux").strip()
-    system_name = request.form.get("system_name", "Target-System").strip()
+    case_id = request.form.get("case_id", "default_case").strip() or "default_case"
+    source_type = request.form.get("source_type", "auto").strip() or "auto"
+    system_name = request.form.get("system_name", "Target-System").strip() or "Target-System"
 
     filename = secure_filename(file.filename)
-    raw_dir = resolve_path(cfg, "raw_data") / case_id
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    dest_path = raw_dir / filename
+    base_raw = resolve_path(cfg, "raw_data") if cfg and "paths" in cfg else Path("data/raw")
+    upload_dir = base_raw / "uploads" / case_id
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    dest_path = upload_dir / filename
 
     file.save(str(dest_path))
 
-    # Run ingestion engine
     try:
         res = ingest_file(
             file_path=dest_path,
@@ -566,17 +638,115 @@ def upload_evidence():
             source_type=source_type,
             system_name=system_name,
             db_repo=repo,
+            raw_dir=base_raw,
         )
+        session["active_case_id"] = case_id
         return jsonify({
             "success": True,
-            "source_id": res.source_id,
-            "file_name": res.file_name,
-            "file_sha256": res.file_sha256,
-            "lines_ingested": res.lines_ingested,
+            "source_id": res["source_id"],
+            "file_name": res["file_name"],
+            "file_sha256": res["file_sha256"],
+            "lines_ingested": res["line_count"],
             "case_id": case_id,
         })
     except Exception as e:
         return jsonify({"error": f"Ingestion failed: {str(e)}"}), 500
+
+
+# ---------------------------------------------------------------------------
+# Live Pipeline Execution & Real-World Presets
+# ---------------------------------------------------------------------------
+
+@api_bp.route("/runs", methods=["POST"])
+@login_required
+@role_required(["investigator", "admin"])
+def trigger_run():
+    """Start end-to-end LogDLR / Baseline analysis for a case directly from the UI."""
+    repo = _get_repo()
+    cfg = _get_cfg()
+    data = request.get_json(silent=True) or {}
+
+    case_id = (data.get("case_id") or session.get("active_case_id") or "").strip()
+    if not case_id:
+        return jsonify({"error": "case_id is required"}), 400
+
+    model_choice = data.get("model_choice", "logdlr")
+    embed_mode = data.get("embed_mode", "fast")
+    replace_previous = bool(data.get("replace_previous", True))
+    sync = bool(data.get("sync", False))
+    actor = session.get("username", "investigator")
+
+    session["active_case_id"] = case_id
+
+    if sync:
+        try:
+            res = execute_case_pipeline(
+                case_id=case_id,
+                db_repo=repo,
+                cfg=cfg,
+                model_choice=model_choice,
+                embed_mode=embed_mode,
+                replace_previous=replace_previous,
+                actor=actor,
+            )
+            return jsonify({"success": True, "result": res})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+
+    job_id = start_background_run(
+        case_id=case_id,
+        db_repo=repo,
+        cfg=cfg,
+        model_choice=model_choice,
+        embed_mode=embed_mode,
+        replace_previous=replace_previous,
+        actor=actor,
+    )
+    return jsonify({"success": True, "job_id": job_id, "case_id": case_id}), 202
+
+
+@api_bp.route("/runs/<job_id>", methods=["GET"])
+@login_required
+def get_run_status(job_id: str):
+    """Poll background analysis job status."""
+    job = get_run_job(job_id)
+    if not job:
+        return jsonify({"error": f"Job '{job_id}' not found"}), 404
+    return jsonify(job)
+
+
+@api_bp.route("/presets/<preset_id>", methods=["POST"])
+@login_required
+@role_required(["investigator", "admin"])
+def load_preset_case(preset_id: str):
+    """Load and immediately analyze a real-world practical scenario."""
+    repo = _get_repo()
+    cfg = _get_cfg()
+    actor = session.get("username", "investigator")
+
+    try:
+        res = load_real_world_preset(preset_id=preset_id, db_repo=repo, cfg=cfg, actor=actor)
+        session["active_case_id"] = res["case_id"]
+        return jsonify({"success": True, "result": res})
+    except ValueError as ve:
+        return jsonify({"error": str(ve)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Preset load failed: {str(e)}"}), 500
+
+
+@api_bp.route("/cases/<case_id>/delete", methods=["POST"])
+@login_required
+@role_required(["investigator", "admin"])
+def delete_case_route(case_id: str):
+    """Delete a case and all its derived artifacts."""
+    repo = _get_repo()
+    try:
+        delete_case_completely(repo, case_id)
+        if session.get("active_case_id") == case_id:
+            session.pop("active_case_id", None)
+        return jsonify({"success": True, "deleted_case": case_id})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 
 # ---------------------------------------------------------------------------

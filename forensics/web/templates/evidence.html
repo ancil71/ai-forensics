@@ -6,50 +6,142 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Evidence Ingestion &amp; Preservation</h1>
-    <p class="page-subtitle">Import raw forensic log evidence with immediate SHA-256 integrity hashing and read-only preservation.</p>
+    <p class="page-subtitle">Upload real-world log files (auto-detected) or launch a practical industry scenario, then run LogDLR directly.</p>
   </div>
 </div>
 
-<!-- Upload Form Card -->
-<div class="glass-card" style="margin-bottom:24px; max-width:680px;">
-  <div style="font-weight:700; color:#fff; font-size:15px; margin-bottom:12px;">Import New Evidence File</div>
-  
-  <form id="evidenceForm" onsubmit="handleEvidenceUpload(event)" enctype="multipart/form-data">
-    <div style="margin-bottom:14px;">
-      <label style="display:block; font-size:12px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Case Identifier</label>
-      <input type="text" id="caseId" name="case_id" class="form-control" value="demo_case" style="width:100%;" required>
+<!-- 2-Column Live Workbench -->
+<div class="card-grid" style="grid-template-columns: 1.1fr 0.9fr; margin-bottom:24px;">
+  <!-- Step 1: Upload Form Card -->
+  <div class="glass-card">
+    <div style="font-weight:700; color:#fff; font-size:15px; margin-bottom:4px;">Step 1 &middot; Import Real Evidence File</div>
+    <div style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">Supports Linux Syslog/Auth, Nginx Access Logs, JSONL (App/Cloud), and CSV exports.</div>
+
+    <form id="evidenceForm" onsubmit="handleEvidenceUpload(event)" enctype="multipart/form-data">
+      <div style="margin-bottom:12px;">
+        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Case Identifier</label>
+        <input type="text" id="caseId" name="case_id" class="form-control" value="{{ active_case or 'my_real_case' }}" style="width:100%;" required>
+      </div>
+
+      <div style="display:flex; gap:12px; margin-bottom:12px;">
+        <div style="flex:1;">
+          <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">System Name</label>
+          <input type="text" id="systemName" name="system_name" class="form-control" placeholder="e.g. Prod-API-01" style="width:100%;" required>
+        </div>
+        <div style="flex:1;">
+          <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Source Format</label>
+          <select id="sourceType" name="source_type" class="form-control" style="width:100%;">
+            <option value="auto" selected>Auto-Detect Format (Recommended)</option>
+            <option value="syslog_linux">Linux Syslog / auth.log</option>
+            <option value="nginx_access">Nginx / Apache Access Log</option>
+            <option value="app_jsonl">Application / Cloud JSONL</option>
+            <option value="generic_csv">Generic CSV Log</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="margin-bottom:16px;">
+        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Select Log File</label>
+        <input type="file" id="evidenceFile" name="file" class="form-control" style="width:100%;" required>
+      </div>
+
+      <button type="submit" id="uploadBtn" class="btn btn-primary">
+        &#x1F4E5; Ingest &amp; Preserve Evidence
+      </button>
+      <div id="uploadMsg" style="margin-top:10px; font-size:12px; display:none;"></div>
+    </form>
+  </div>
+
+  <!-- Step 2: Live AI Pipeline Runner -->
+  <div class="glass-card" style="border-left:4px solid var(--accent-cyan);">
+    <div style="font-weight:700; color:#fff; font-size:15px; margin-bottom:4px;">Step 2 &middot; Run LogDLR AI Analysis</div>
+    <div style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
+      Trains/scores unsupervised LogDLR without needing <code>ground_truth.json</code>, applies rules, correlates entities, and builds incident graphs.
     </div>
 
-    <div style="display:flex; gap:14px; margin-bottom:14px;">
+    <div style="margin-bottom:12px;">
+      <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Target Case to Analyze</label>
+      <input type="text" id="runCaseId" class="form-control" value="{{ active_case or 'my_real_case' }}" style="width:100%;">
+    </div>
+
+    <div style="display:flex; gap:12px; margin-bottom:16px;">
       <div style="flex:1;">
-        <label style="display:block; font-size:12px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">System Name</label>
-        <input type="text" id="systemName" name="system_name" class="form-control" placeholder="e.g. Linux-Core-01" style="width:100%;" required>
+        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Detection Model</label>
+        <select id="runModelChoice" class="form-control" style="width:100%;">
+          <option value="logdlr" selected>LogDLR Transformer Autoencoder</option>
+          <option value="baseline">Isolation Forest Baseline</option>
+        </select>
       </div>
       <div style="flex:1;">
-        <label style="display:block; font-size:12px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Source Parser Type</label>
-        <select id="sourceType" name="source_type" class="form-control" style="width:100%;">
-          <option value="syslog_linux">Linux Syslog / auth.log</option>
-          <option value="app_jsonl">Windows JSONL Security Log</option>
-          <option value="generic_csv">Generic CSV Log</option>
+        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Embeddings</label>
+        <select id="runEmbedMode" class="form-control" style="width:100%;">
+          <option value="fast" selected>Fast Deterministic Hash (Instant)</option>
+          <option value="sbert">SBERT Semantic (all-MiniLM-L6-v2)</option>
         </select>
       </div>
     </div>
 
-    <div style="margin-bottom:18px;">
-      <label style="display:block; font-size:12px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Select Log File</label>
-      <input type="file" id="evidenceFile" name="file" class="form-control" style="width:100%;" required>
+    <button type="button" id="runPipelineBtn" class="btn btn-success" onclick="startLiveRun()">
+      &#9654; Run Analysis &amp; Reconstruct Incidents
+    </button>
+
+    <div id="runProgressWrap" style="display:none; margin-top:14px;">
+      <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:6px;">
+        <span id="runStageText" style="color:#fff;">Initializing...</span>
+        <strong id="runPctText" style="color:var(--accent-cyan);">0%</strong>
+      </div>
+      <div class="progress-track"><div id="runProgressBar" class="progress-fill"></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- One-Click Real-World Practical Scenarios -->
+<div class="glass-card" style="margin-bottom:24px;">
+  <div style="font-weight:700; color:#fff; font-size:15px; margin-bottom:4px;">Real-World Practical Scenarios (1-Click Demo)</div>
+  <div style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
+    Instead of large repetitive synthetic dumps, test clean multi-source logs from real industry problems:
+  </div>
+  <div class="preset-grid">
+    <div class="preset-card">
+      <div>
+        <span class="pill-tag">Cybersecurity</span>
+        <div style="font-weight:700; color:#fff; margin-top:8px;">Nginx + Linux Web Intrusion</div>
+        <p style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+          Correlates Nginx <code>/.env</code> &amp; traversal probes with SSH brute-force, <code>sudo</code> escalation, and log tampering.
+        </p>
+      </div>
+      <button class="btn btn-secondary" onclick="loadPreset('web_intrusion', this)">Load &amp; Analyze &rarr;</button>
     </div>
 
-    <button type="submit" id="uploadBtn" class="btn btn-primary">
-      &#x1F4E5; Ingest &amp; Preserve Evidence
-    </button>
-  </form>
+    <div class="preset-card">
+      <div>
+        <span class="pill-tag" style="color:#3fb950; border-color:rgba(63,185,80,0.35);">DevOps / Cloud RCA</span>
+        <div style="font-weight:700; color:#fff; margin-top:8px;">API &amp; Postgres Production Outage</div>
+        <p style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+          Traces a cascading production crash across microservice JSON logs and database deadlock / OOMKilled logs.
+        </p>
+      </div>
+      <button class="btn btn-secondary" onclick="loadPreset('devops_outage', this)">Load &amp; Analyze &rarr;</button>
+    </div>
+
+    <div class="preset-card">
+      <div>
+        <span class="pill-tag" style="color:#e3b341; border-color:rgba(227,179,65,0.35);">FinTech / Fraud</span>
+        <div style="font-weight:700; color:#fff; margin-top:8px;">Payment Account Takeover Audit</div>
+        <p style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+          Detects credential stuffing, MFA disablement, high-value wire transfer, and bulk customer export from CSV logs.
+        </p>
+      </div>
+      <button class="btn btn-secondary" onclick="loadPreset('fintech_fraud', this)">Load &amp; Analyze &rarr;</button>
+    </div>
+  </div>
 </div>
 
 <!-- Existing Evidence Sources Table -->
 <div class="table-container">
-  <div style="padding:14px 20px; border-bottom:1px solid var(--border-color);">
+  <div style="padding:14px 20px; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
     <div style="font-weight:700; color:#fff; font-size:14px;">Preserved Evidence Files</div>
+    <span style="font-size:12px; color:var(--text-muted);">{{ sources|length }} source file(s) across {{ cases|length if cases else 0 }} case(s)</span>
   </div>
   <table class="data-table">
     <thead>
@@ -59,23 +151,27 @@
         <th>System Name</th>
         <th>Type</th>
         <th>File Name</th>
+        <th>Events</th>
         <th>SHA-256 Hash</th>
-        <th>Imported Timestamp</th>
+        <th>Action</th>
       </tr>
     </thead>
     <tbody id="sourcesTbody">
       {% for s in sources %}
       <tr>
         <td><code>#{{ s.source_id }}</code></td>
-        <td>{{ s.case_id }}</td>
+        <td><a href="{{ url_for('views.overview', case_id=s.case_id) }}" style="color:var(--accent-cyan); text-decoration:none; font-weight:600;">{{ s.case_id }}</a></td>
         <td><strong>{{ s.system_name }}</strong></td>
         <td><span class="badge badge-proposed">{{ s.source_type }}</span></td>
         <td>{{ s.file_name }}</td>
-        <td><code style="font-size:11px;">{{ s.file_sha256 }}</code></td>
-        <td style="color:var(--text-muted); font-size:12px;">{{ s.imported_at }}</td>
+        <td>{{ "{:,}".format(s.event_count or 0) }}</td>
+        <td><code style="font-size:11px;">{{ s.file_sha256[:16] }}...</code></td>
+        <td>
+          <button class="btn btn-danger" style="font-size:11px; padding:3px 8px;" onclick="deleteCase('{{ s.case_id }}')">Delete Case</button>
+        </td>
       </tr>
       {% else %}
-      <tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">No evidence files imported yet.</td></tr>
+      <tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">No evidence files imported yet.</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -87,6 +183,7 @@
   function handleEvidenceUpload(evt) {
     evt.preventDefault();
     const btn = document.getElementById("uploadBtn");
+    const msg = document.getElementById("uploadMsg");
     btn.disabled = true;
     btn.innerText = "Ingesting Evidence...";
 
@@ -99,19 +196,106 @@
     .then(res => res.json())
     .then(data => {
       btn.disabled = false;
-      btn.innerText = "Ingest & Preserve Evidence";
+      btn.innerHTML = "&#x1F4E5; Ingest &amp; Preserve Evidence";
+      msg.style.display = "block";
       if (data.success) {
-        alert("Ingested " + data.lines_ingested + " lines successfully! SHA-256: " + data.file_sha256);
-        location.reload();
+        msg.style.color = "#3fb950";
+        msg.innerText = "Ingested " + data.lines_ingested + " lines into case '" + data.case_id + "' (SHA-256: " + data.file_sha256.slice(0, 16) + "...). Click Step 2 to analyze!";
+        document.getElementById("runCaseId").value = data.case_id;
       } else {
-        alert("Upload error: " + (data.error || "Unknown"));
+        msg.style.color = "#ff3366";
+        msg.innerText = "Upload error: " + (data.error || "Unknown");
       }
     })
     .catch(err => {
       btn.disabled = false;
-      btn.innerText = "Ingest & Preserve Evidence";
+      btn.innerHTML = "&#x1F4E5; Ingest &amp; Preserve Evidence";
       alert("Request failed: " + err);
     });
+  }
+
+  function startLiveRun() {
+    const caseId = document.getElementById("runCaseId").value.trim();
+    const modelChoice = document.getElementById("runModelChoice").value;
+    const embedMode = document.getElementById("runEmbedMode").value;
+    if (!caseId) { alert("Enter a Case ID first."); return; }
+
+    const btn = document.getElementById("runPipelineBtn");
+    const wrap = document.getElementById("runProgressWrap");
+    const stageEl = document.getElementById("runStageText");
+    const pctEl = document.getElementById("runPctText");
+    const barEl = document.getElementById("runProgressBar");
+
+    btn.disabled = true;
+    wrap.style.display = "block";
+    barEl.style.width = "8%";
+
+    fetch("{{ url_for('api.trigger_run') }}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ case_id: caseId, model_choice: modelChoice, embed_mode: embedMode, replace_previous: true })
+    })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.success || !data.job_id) {
+        alert("Failed to start run: " + (data.error || "Unknown error"));
+        btn.disabled = false;
+        return;
+      }
+      const timer = setInterval(() => {
+        fetch("/api/runs/" + data.job_id)
+          .then(r => r.json())
+          .then(job => {
+            stageEl.innerText = job.stage || "Running...";
+            pctEl.innerText = (job.progress || 0) + "%";
+            barEl.style.width = (job.progress || 0) + "%";
+            if (job.status === "completed") {
+              clearInterval(timer);
+              window.location.href = "{{ url_for('views.overview') }}?case_id=" + encodeURIComponent(caseId);
+            } else if (job.status === "failed") {
+              clearInterval(timer);
+              alert("Analysis failed: " + (job.error || "Unknown error"));
+              btn.disabled = false;
+            }
+          });
+      }, 800);
+    })
+    .catch(err => {
+      alert("Request failed: " + err);
+      btn.disabled = false;
+    });
+  }
+
+  function loadPreset(presetId, btn) {
+    const orig = btn.innerText;
+    btn.disabled = true;
+    btn.innerText = "Generating & Running LogDLR...";
+    fetch("/api/presets/" + presetId, { method: "POST" })
+      .then(r => r.json())
+      .then(data => {
+        if (data.success && data.result) {
+          window.location.href = "{{ url_for('views.overview') }}?case_id=" + encodeURIComponent(data.result.case_id);
+        } else {
+          btn.disabled = false;
+          btn.innerText = orig;
+          alert("Failed: " + (data.error || "Unknown error"));
+        }
+      })
+      .catch(err => {
+        btn.disabled = false;
+        btn.innerText = orig;
+        alert("Request failed: " + err);
+      });
+  }
+
+  function deleteCase(caseId) {
+    if (!confirm("Delete case '" + caseId + "' and all its events/incidents?")) return;
+    fetch("/api/cases/" + encodeURIComponent(caseId) + "/delete", { method: "POST" })
+      .then(r => r.json())
+      .then(data => {
+        if (data.success) location.reload();
+        else alert("Delete failed: " + (data.error || "Unknown error"));
+      });
   }
 </script>
 {% endblock %}

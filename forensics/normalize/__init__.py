@@ -15,17 +15,21 @@ an attack. All outputs require human validation.
 from forensics.normalize.parsers import (
     PARSER_REGISTRY,
     clean_log_message,
+    detect_source_type,
     get_parser,
     parse_app_jsonl,
     parse_generic_csv,
+    parse_nginx_access,
     parse_syslog_linux,
 )
 
 __all__ = [
     "clean_log_message",
+    "detect_source_type",
     "get_parser",
     "PARSER_REGISTRY",
     "parse_syslog_linux",
     "parse_app_jsonl",
     "parse_generic_csv",
+    "parse_nginx_access",
 ]

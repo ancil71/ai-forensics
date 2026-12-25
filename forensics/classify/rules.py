@@ -91,6 +91,22 @@ PRIV_ESCALATION_PATTERNS = [
     re.compile(r"runas\s+/user:Administrator", re.IGNORECASE),
 ]
 
+# Service/application outage patterns (DevOps / Cloud RCA)
+SERVICE_ERROR_PATTERNS = [
+    re.compile(r"\bstatus=(?:500|502|503|504)\b", re.IGNORECASE),
+    re.compile(r"\b(?:OutOfMemoryError|OOMKilled|CrashLoopBackOff|deadlock|connection refused|pool exhausted|unhandled exception|fatal error|circuit breaker open)\b", re.IGNORECASE),
+]
+
+# Web attack / probe patterns
+WEB_PROBE_PATTERNS = [
+    re.compile(r"(?:\.\./|\.\.%2f|/\.env|/wp-login\.php|/phpmyadmin|/actuator/env|union\s+select|'\s*or\s+1\s*=\s*1|<script>)", re.IGNORECASE),
+]
+
+# High-risk business/account activity patterns (FinTech / Healthcare / SaaS)
+HIGH_RISK_ACTION_PATTERNS = [
+    re.compile(r"\b(?:bulk_export|wire_transfer|high_value_transfer|mfa_disabled|api_key_created|role_changed|chargeback|unauthorized_chart_access)\b", re.IGNORECASE),
+]
+
 
 RFC1918_NETWORKS = [
     ipaddress.ip_network("10.0.0.0/8"),
@@ -149,6 +165,8 @@ class RuleEngine:
         self.auth_failures: Dict[str, List[float]] = {}
         # Key: src_ip or user -> last failure timestamp
         self.last_failure_ts: Dict[str, float] = {}
+        # Key: host -> list of service error timestamps
+        self.service_errors: Dict[str, List[float]] = {}
 
     def _parse_ts_epoch(self, ts_str: Optional[str]) -> float:
         if not ts_str:
@@ -370,6 +388,55 @@ class RuleEngine:
                     weight=0.65,
                     details=f"Discovery utility identified in command line: '{combined_text[:60]}'",
                     is_high_weight=False,
+                )
+            )
+
+        # -------------------------------------------------------------
+        # Rule 11: SERVICE_ERROR_BURST (Operational Outage / RCA)
+        # -------------------------------------------------------------
+        host_key = str(event.get("host") or "service")
+        is_srv_err = event_type == "SERVICE_ERROR" or any(p.search(combined_text) for p in SERVICE_ERROR_PATTERNS)
+        if host_key in self.service_errors:
+            self.service_errors[host_key] = [t for t in self.service_errors[host_key] if (ts_epoch - t) <= 300.0]
+        if is_srv_err:
+            self.service_errors.setdefault(host_key, []).append(ts_epoch)
+            err_cnt = len(self.service_errors[host_key])
+            if err_cnt >= 3:
+                hits.append(
+                    RuleHit(
+                        rule_id="SERVICE_ERROR_BURST",
+                        description="Repeated critical service errors or HTTP 5xx failures",
+                        weight=0.80,
+                        details=f"{err_cnt} service errors within 300s on host={host_key}",
+                        is_high_weight=True,
+                    )
+                )
+
+        # -------------------------------------------------------------
+        # Rule 12: WEB_ATTACK_PROBE
+        # -------------------------------------------------------------
+        if any(p.search(combined_text) for p in WEB_PROBE_PATTERNS) or any(p.search(path) for p in WEB_PROBE_PATTERNS):
+            hits.append(
+                RuleHit(
+                    rule_id="WEB_ATTACK_PROBE",
+                    description="Web exploit probe, path traversal, or injection attempt",
+                    weight=0.85,
+                    details=f"Suspicious HTTP/request payload on path '{path or combined_text[:60]}'",
+                    is_high_weight=True,
+                )
+            )
+
+        # -------------------------------------------------------------
+        # Rule 13: HIGH_RISK_ACTION (Business / Account Anomaly)
+        # -------------------------------------------------------------
+        if any(p.search(combined_text) for p in HIGH_RISK_ACTION_PATTERNS):
+            hits.append(
+                RuleHit(
+                    rule_id="HIGH_RISK_ACTION",
+                    description="High-risk account, financial, or bulk-export operation",
+                    weight=0.80,
+                    details=f"Sensitive action flagged for user={user}: '{combined_text[:70]}'",
+                    is_high_weight=True,
                 )
             )
 

@@ -5,25 +5,35 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <h1 class="page-title">Event Explorer</h1>
-    <p class="page-subtitle">Server-side paginated normalized forensic log events with literal substring search.</p>
+    <div style="display:flex; align-items:center; gap:10px;">
+      <h1 class="page-title">Event Explorer</h1>
+      {% if active_case %}
+        <span class="pill-tag">Case: {{ active_case }}</span>
+      {% endif %}
+    </div>
+    <p class="page-subtitle">Deduplicated normalized events with literal search, anomaly filtering, and SHA-256 verification.</p>
   </div>
 </div>
 
 <!-- Search & Filter Bar -->
 <div class="glass-card" style="margin-bottom:20px; padding:16px;">
   <form method="GET" action="{{ url_for('views.events') }}" style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
-    <input type="text" name="search" class="form-control" placeholder="Search message or raw log (literal match)..." value="{{ search or '' }}" style="flex:2; min-width:240px;">
-    
-    <select name="classification" class="form-control" style="flex:1; min-width:140px;">
+    <input type="text" name="search" class="form-control" placeholder="Search message or raw log (literal match)..." value="{{ search or '' }}" style="flex:2; min-width:220px;">
+
+    <select name="classification" class="form-control" style="flex:1; min-width:150px;">
       <option value="">All Classifications</option>
       <option value="potentially_malicious" {% if current_classification == 'potentially_malicious' %}selected{% endif %}>Potentially Malicious</option>
       <option value="suspicious" {% if current_classification == 'suspicious' %}selected{% endif %}>Suspicious</option>
       <option value="normal" {% if current_classification == 'normal' %}selected{% endif %}>Normal</option>
     </select>
 
+    <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:#dbe4f3; cursor:pointer;">
+      <input type="checkbox" name="anomalies_only" value="1" {% if anomalies_only %}checked{% endif %}>
+      Flagged Only
+    </label>
+
     <button type="submit" class="btn btn-primary">&#x1F50D; Filter Events</button>
-    {% if search or current_classification %}
+    {% if search or current_classification or anomalies_only %}
       <a href="{{ url_for('views.events') }}" class="btn btn-secondary">Clear</a>
     {% endif %}
   </form>
@@ -33,14 +43,14 @@
 <div class="table-container">
   <div style="padding:12px 20px; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
     <span style="font-size:12px; color:var(--text-muted);">
-      Showing page {{ page }} of {{ pages }} ({{ "{:,}".format(total) }} total events)
+      Showing page {{ page }} of {{ pages }} ({{ "{:,}".format(total) }} unique events)
     </span>
     <div style="display:flex; gap:6px;">
       {% if page > 1 %}
-        <a href="{{ url_for('views.events', page=page-1, search=search, classification=current_classification) }}" class="btn btn-secondary" style="font-size:11px; padding:3px 8px;">&larr; Prev</a>
+        <a href="{{ url_for('views.events', page=page-1, search=search, classification=current_classification, anomalies_only=('1' if anomalies_only else None)) }}" class="btn btn-secondary" style="font-size:11px; padding:3px 8px;">&larr; Prev</a>
       {% endif %}
       {% if page < pages %}
-        <a href="{{ url_for('views.events', page=page+1, search=search, classification=current_classification) }}" class="btn btn-secondary" style="font-size:11px; padding:3px 8px;">Next &rarr;</a>
+        <a href="{{ url_for('views.events', page=page+1, search=search, classification=current_classification, anomalies_only=('1' if anomalies_only else None)) }}" class="btn btn-secondary" style="font-size:11px; padding:3px 8px;">Next &rarr;</a>
       {% endif %}
     </div>
   </div>
@@ -50,10 +60,11 @@
       <tr>
         <th>ID</th>
         <th>Timestamp (UTC)</th>
+        <th>Source</th>
         <th>Host</th>
         <th>User</th>
-        <th>Event Type</th>
         <th>Classification</th>
+        <th>Score</th>
         <th>Message Content</th>
         <th>Action</th>
       </tr>
@@ -63,15 +74,16 @@
       <tr>
         <td><code>#{{ ev.event_id }}</code></td>
         <td style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted); white-space:nowrap;">{{ ev.ts_utc }}</td>
+        <td><span class="pill-tag">{{ ev.system_name or "-" }}</span></td>
         <td>{{ ev.host or "-" }}</td>
         <td>{{ ev.user or "-" }}</td>
-        <td><span class="badge badge-proposed">{{ ev.event_type }}</span></td>
         <td>
-          <span class="badge badge-{{ ev.classification or 'normal' }}">
+          <span class="badge badge-{{ 'malicious' if ev.classification == 'potentially_malicious' else (ev.classification or 'normal') }}">
             {{ ev.classification or 'normal' }}
           </span>
         </td>
-        <td style="max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px;">
+        <td style="font-family:var(--font-mono); font-size:11px;">{{ "%.2f"|format(ev.attributed_score or 0.0) }}&times;</td>
+        <td style="max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px;" title="{{ ev.message }}">
           {{ ev.message }}
         </td>
         <td>
@@ -81,7 +93,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">No matching events found.</td></tr>
+      <tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:24px;">No matching events found.</td></tr>
       {% endfor %}
     </tbody>
   </table>

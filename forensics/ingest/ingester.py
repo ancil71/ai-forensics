@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from forensics.db.repository import DatabaseRepository
-from forensics.normalize.parsers import get_parser
+from forensics.normalize.parsers import detect_source_type, get_parser
 
 logger = logging.getLogger(__name__)
 
@@ -76,14 +76,26 @@ def ingest_file(
     preserve_dir.mkdir(parents=True, exist_ok=True)
     preserved_file = preserve_dir / src_file.name
 
-    # Copy raw file
-    shutil.copy2(src_file, preserved_file)
+    # Copy raw file (skip if already in preserved location; clear read-only if re-ingesting)
+    if src_file.resolve() != preserved_file.resolve():
+        if preserved_file.exists():
+            try:
+                preserved_file.chmod(preserved_file.stat().st_mode | stat.S_IWRITE)
+            except Exception:
+                pass
+        shutil.copy2(src_file, preserved_file)
     try:
         # Make read-only to prevent accidental modification (PRD §4.3)
         current_mode = preserved_file.stat().st_mode
         preserved_file.chmod(current_mode & ~stat.S_IWRITE)
     except Exception as e:
         logger.warning("Could not set read-only permission on %s: %s", preserved_file, e)
+
+    # Auto-detect source type when requested
+    if source_type == "auto":
+        with src_file.open("r", encoding="utf-8", errors="replace") as f:
+            sample = [f.readline() for _ in range(5)]
+        source_type = detect_source_type(sample)
 
     # Register in DB log_source
     acquired_at = datetime.fromtimestamp(src_file.stat().st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

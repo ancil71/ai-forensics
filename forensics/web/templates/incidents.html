@@ -5,33 +5,67 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <h1 class="page-title">Reconstructed Incidents</h1>
-    <p class="page-subtitle">Grouped anomaly clusters and probable multi-stage attack paths (PRD §1.3: requires human validation).</p>
+    <div style="display:flex; align-items:center; gap:10px;">
+      <h1 class="page-title">Reconstructed Incidents</h1>
+      {% if active_case %}
+        <span class="pill-tag">Case: {{ active_case }}</span>
+      {% endif %}
+    </div>
+    <p class="page-subtitle">Deduplicated incident clusters from the selected analysis run (PRD §1.3: probable interpretations requiring human validation).</p>
   </div>
 </div>
 
-<!-- Filters -->
-<div style="margin-bottom:20px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-  <span style="font-size:12px; color:var(--text-muted); font-weight:600;">SEVERITY:</span>
-  <a href="{{ url_for('views.incidents') }}" class="btn btn-secondary" style="font-size:11px; padding:4px 10px; {% if not current_severity %}background:var(--accent-blue);{% endif %}">All</a>
-  <a href="{{ url_for('views.incidents', severity='critical') }}" class="btn btn-secondary" style="font-size:11px; padding:4px 10px; {% if current_severity == 'critical' %}background:var(--sev-critical);{% endif %}">Critical</a>
-  <a href="{{ url_for('views.incidents', severity='high') }}" class="btn btn-secondary" style="font-size:11px; padding:4px 10px; {% if current_severity == 'high' %}background:var(--sev-high);{% endif %}">High</a>
-  <a href="{{ url_for('views.incidents', severity='medium') }}" class="btn btn-secondary" style="font-size:11px; padding:4px 10px; {% if current_severity == 'medium' %}background:var(--sev-medium);{% endif %}">Medium</a>
-  <a href="{{ url_for('views.incidents', severity='low') }}" class="btn btn-secondary" style="font-size:11px; padding:4px 10px; {% if current_severity == 'low' %}background:var(--sev-low); color:#000;{% endif %}">Low</a>
+<!-- Filters & Search -->
+<div class="glass-card" style="margin-bottom:20px; padding:14px 18px;">
+  <form method="GET" action="{{ url_for('views.incidents') }}" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+    <input type="text" name="search" class="form-control" placeholder="Search incident title, host, user..." value="{{ search or '' }}" style="flex:2; min-width:200px;">
+
+    <select name="severity" class="form-control" style="min-width:130px;">
+      <option value="">All Severities</option>
+      <option value="critical" {% if current_severity == 'critical' %}selected{% endif %}>Critical</option>
+      <option value="high" {% if current_severity == 'high' %}selected{% endif %}>High</option>
+      <option value="medium" {% if current_severity == 'medium' %}selected{% endif %}>Medium</option>
+      <option value="low" {% if current_severity == 'low' %}selected{% endif %}>Low</option>
+    </select>
+
+    <select name="status" class="form-control" style="min-width:140px;">
+      <option value="">All Statuses</option>
+      <option value="proposed" {% if current_status == 'proposed' %}selected{% endif %}>Proposed</option>
+      <option value="validated" {% if current_status == 'validated' %}selected{% endif %}>Validated</option>
+      <option value="needs_more_evidence" {% if current_status == 'needs_more_evidence' %}selected{% endif %}>Needs Evidence</option>
+      <option value="rejected" {% if current_status == 'rejected' %}selected{% endif %}>Rejected</option>
+    </select>
+
+    {% if runs and runs|length > 1 %}
+    <select name="run_id" class="form-control" style="min-width:160px;">
+      {% for r in runs %}
+      <option value="{{ r.run_id }}" {% if r.run_id == active_run %}selected{% endif %}>Run {{ r.run_id }} ({{ r.incident_count }})</option>
+      {% endfor %}
+    </select>
+    {% endif %}
+
+    <button type="submit" class="btn btn-primary">&#x1F50D; Apply</button>
+    {% if current_severity or current_status or search %}
+      <a href="{{ url_for('views.incidents') }}" class="btn btn-secondary">Clear</a>
+    {% endif %}
+  </form>
 </div>
 
 <!-- Incidents Table -->
 <div class="table-container">
+  <div style="padding:12px 18px; border-bottom:1px solid var(--border-color); font-size:12px; color:var(--text-muted);">
+    Showing <strong>{{ incidents|length }}</strong> incident(s){% if active_run %} for run <code>{{ active_run }}</code>{% endif %}.
+  </div>
   <table class="data-table">
     <thead>
       <tr>
         <th>ID</th>
         <th>Probable Title / Stage Progression</th>
+        <th>Events</th>
         <th>Severity</th>
         <th>Risk Score</th>
         <th>Confidence</th>
-        <th>Start UTC</th>
-        <th>End UTC</th>
+        <th>Time Window (UTC)</th>
         <th>Status</th>
         <th>Action</th>
       </tr>
@@ -40,35 +74,39 @@
       {% for inc in incidents %}
       <tr>
         <td><code>#{{ inc.incident_id }}</code></td>
-        <td>
-          <a href="{{ url_for('views.incident_detail', incident_id=inc.incident_id) }}" style="color:#fff; text-decoration:none; font-weight:600;">
+        <td style="max-width:340px;">
+          <a href="{{ url_for('views.incident_detail', incident_id=inc.incident_id) }}" style="color:#fff; text-decoration:none; font-weight:600; display:block;">
             {{ inc.title or "Untitled Incident" }}
           </a>
+          {% if inc.summary %}
+          <span style="font-size:11px; color:var(--text-muted);">{{ inc.summary[:105] }}{% if inc.summary|length > 105 %}...{% endif %}</span>
+          {% endif %}
         </td>
-        <td>
-          <span class="badge badge-{{ inc.severity or 'medium' }}">{{ inc.severity or 'medium' }}</span>
-        </td>
-        <td>
-          <div style="font-family:var(--font-mono); font-weight:700;">
+        <td><span class="pill-tag">{{ inc.event_count or 0 }}</span></td>
+        <td><span class="badge badge-{{ inc.severity or 'medium' }}">{{ inc.severity or 'medium' }}</span></td>
+        <td style="min-width:110px;">
+          <div style="font-family:var(--font-mono); font-weight:700; font-size:12px;">
             {{ "%.1f"|format(inc.risk_score or 0.0) }} <span style="font-size:10px; color:#5c687d;">/100</span>
           </div>
+          <div class="mini-bar-track" style="margin-top:4px;">
+            <div class="mini-bar-fill" style="width:{{ [inc.risk_score or 0, 100]|min }}%; background:var(--sev-{{ inc.severity or 'medium' }});"></div>
+          </div>
         </td>
-        <td>
-          <div style="font-family:var(--font-mono); font-weight:700;">
+        <td style="min-width:100px;">
+          <div style="font-family:var(--font-mono); font-weight:700; font-size:12px;">
             {{ "%.1f"|format(inc.confidence_score or 0.0) }} <span style="font-size:10px; color:#5c687d;">/100</span>
+          </div>
+          <div class="mini-bar-track" style="margin-top:4px;">
+            <div class="mini-bar-fill" style="width:{{ [inc.confidence_score or 0, 100]|min }}%;"></div>
           </div>
         </td>
         <td style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">
-          {{ inc.start_ts or "N/A" }}
+          <div>{{ inc.start_ts or "N/A" }}</div>
+          <div>&rarr; {{ inc.end_ts or "N/A" }}</div>
         </td>
-        <td style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">
-          {{ inc.end_ts or "N/A" }}
-        </td>
+        <td><span class="badge badge-{{ inc.status }}">{{ inc.status }}</span></td>
         <td>
-          <span class="badge badge-{{ inc.status }}">{{ inc.status }}</span>
-        </td>
-        <td>
-          <a href="{{ url_for('views.incident_detail', incident_id=inc.incident_id) }}" class="btn btn-primary" style="font-size:11px; padding:3px 8px;">
+          <a href="{{ url_for('views.incident_detail', incident_id=inc.incident_id) }}" class="btn btn-primary" style="font-size:11px; padding:4px 10px;">
             Investigate &rarr;
           </a>
         </td>

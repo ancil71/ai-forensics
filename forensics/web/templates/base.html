@@ -26,9 +26,22 @@
         <div class="brand-icon">&#x2694;</div>
         <div>
           <div class="brand-title">AI FORENSICS</div>
-          <div style="font-size:10px; color:#5c687d;">CSE 415 &middot; Group 13</div>
+          <div style="font-size:10px; color:#5c687d;">LogDLR Investigation Platform</div>
         </div>
       </div>
+
+      {% if all_cases %}
+      <div class="case-switcher-box">
+        <div class="case-switcher-label">Active Case Workspace</div>
+        <select class="form-control" style="width:100%; font-size:12px; padding:6px 8px;" onchange="if(this.value) window.location.href='{{ url_for('views.switch_case') }}?case_id=' + encodeURIComponent(this.value) + '&next=' + encodeURIComponent(window.location.pathname);">
+          {% for c in all_cases %}
+          <option value="{{ c.case_id }}" {% if c.case_id == active_case_id %}selected{% endif %}>
+            {{ c.case_id }} ({{ "{:,}".format(c.event_count) }} ev)
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
 
       <ul class="nav-menu">
         <li class="nav-item {% if request.endpoint == 'views.overview' %}active{% endif %}">

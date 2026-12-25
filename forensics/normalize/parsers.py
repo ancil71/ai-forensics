@@ -223,33 +223,66 @@ def parse_app_jsonl(line: str, line_no: int) -> Dict[str, Any]:
             "extra_json": json.dumps({"parse_warning": f"json_decode_error: {str(e)}"}),
         }
 
-    ts_orig = data.get("timestamp", "")
-    dt = parse_timestamp_iso(ts_orig)
+    ts_orig = (
+        data.get("timestamp")
+        or data.get("ts_utc")
+        or data.get("ts")
+        or data.get("@timestamp")
+        or data.get("time")
+        or data.get("date")
+        or ""
+    )
+    dt = parse_timestamp_iso(str(ts_orig)) if ts_orig else None
     ts_utc = dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    msg = data.get("message", "")
-    event_type = data.get("event_type") or map_event_type(msg)
+    msg = str(
+        data.get("message")
+        or data.get("msg")
+        or data.get("detail")
+        or data.get("description")
+        or ""
+    )
+    if not msg:
+        # Build readable summary from structured JSON fields when 'message' is absent
+        msg = " ".join(f"{k}={v}" for k, v in data.items() if k not in {"timestamp", "ts_utc", "@timestamp"} and v is not None)
+
+    event_type = data.get("event_type") or data.get("action") or data.get("event") or map_event_type(msg)
+    host = data.get("host") or data.get("server") or data.get("service") or data.get("computer")
+    user = data.get("user") or data.get("username") or data.get("actor") or data.get("account")
+    src_ip = data.get("src_ip") or data.get("client_ip") or data.get("ip") or data.get("remote_addr")
+    dst_ip = data.get("dst_ip") or data.get("dest_ip")
+    process = data.get("process") or data.get("service") or data.get("app")
+    file_path = data.get("file_path") or data.get("path") or data.get("uri")
+    bytes_val = data.get("bytes") or data.get("bytes_sent") or data.get("amount")
+
+    known_keys = {
+        "timestamp", "ts_utc", "ts", "@timestamp", "time", "date",
+        "host", "server", "service", "computer",
+        "user", "username", "actor", "account",
+        "src_ip", "client_ip", "ip", "remote_addr",
+        "dst_ip", "dest_ip", "dst_port", "process", "app",
+        "file_path", "path", "uri", "event_type", "action", "event",
+        "bytes", "bytes_sent", "amount", "message", "msg", "detail", "description",
+    }
 
     return {
         "raw_line_no": line_no,
         "raw_log": line,
         "raw_sha256": raw_sha,
-        "ts_original": ts_orig,
+        "ts_original": str(ts_orig),
         "ts_utc": ts_utc,
-        "host": data.get("host"),
-        "user": data.get("user"),
-        "src_ip": data.get("src_ip"),
-        "dst_ip": data.get("dst_ip"),
+        "host": host,
+        "user": user,
+        "src_ip": src_ip,
+        "dst_ip": dst_ip,
         "dst_port": data.get("dst_port"),
-        "process": data.get("process"),
-        "file_path": data.get("file_path"),
-        "event_type": event_type,
-        "bytes": data.get("bytes"),
+        "process": process,
+        "file_path": file_path,
+        "event_type": str(event_type),
+        "bytes": bytes_val,
         "message": msg,
         "clean_message": clean_log_message(msg),
-        "extra_json": json.dumps({k: v for k, v in data.items() if k not in {
-            "timestamp", "host", "user", "src_ip", "dst_ip", "dst_port", "process", "file_path", "event_type", "bytes", "message"
-        }}),
+        "extra_json": json.dumps({k: v for k, v in data.items() if k not in known_keys}),
     }
 
 
@@ -334,6 +367,93 @@ def parse_generic_csv(line: str, line_no: int) -> Dict[str, Any]:
     }
 
 
+NGINX_COMBINED_RE = re.compile(
+    r'^(\S+)\s+\S+\s+(\S+)\s+\[([^\]]+)\]\s+"([A-Z]+)\s+([^\s"]+)\s+[^"]*"\s+(\d{3})\s+(\d+|-)(?:\s+"([^"]*)"\s+"([^"]*)")?'
+)
+
+
+def parse_nginx_access(line: str, line_no: int) -> Dict[str, Any]:
+    """Parse Nginx / Apache combined access log lines."""
+    raw_sha = sha256_line(line)
+    m = NGINX_COMBINED_RE.match(line.strip())
+    if not m:
+        ts_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "raw_line_no": line_no,
+            "raw_log": line,
+            "raw_sha256": raw_sha,
+            "ts_original": "",
+            "ts_utc": ts_utc,
+            "host": None,
+            "user": None,
+            "src_ip": None,
+            "dst_ip": None,
+            "dst_port": None,
+            "process": "nginx",
+            "file_path": None,
+            "event_type": "OTHER",
+            "bytes": None,
+            "message": line,
+            "clean_message": clean_log_message(line),
+            "extra_json": json.dumps({"parse_warning": "nginx_regex_mismatch"}),
+        }
+
+    src_ip, ident_user, ts_orig, method, path, status_str, bytes_str, referer, ua = m.groups()
+    user = None if ident_user == "-" else ident_user
+    status = int(status_str)
+    bytes_val = int(bytes_str) if bytes_str.isdigit() else 0
+
+    try:
+        dt = datetime.strptime(ts_orig, "%d/%b/%Y:%H:%M:%S %z").astimezone(timezone.utc)
+        ts_utc = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    except Exception:
+        ts_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    if status >= 500:
+        event_type = "SERVICE_ERROR"
+    elif status in (401, 403):
+        event_type = "LOGIN_FAILURE"
+    else:
+        event_type = "NETWORK_CONNECTION"
+
+    msg = f'{method} {path} status={status} bytes={bytes_val} ua="{ua or "-"}"'
+    return {
+        "raw_line_no": line_no,
+        "raw_log": line,
+        "raw_sha256": raw_sha,
+        "ts_original": ts_orig,
+        "ts_utc": ts_utc,
+        "host": "web-gateway",
+        "user": user,
+        "src_ip": src_ip,
+        "dst_ip": None,
+        "dst_port": 443,
+        "process": "nginx",
+        "file_path": path,
+        "event_type": event_type,
+        "bytes": bytes_val,
+        "message": msg,
+        "clean_message": clean_log_message(f"{method} {path} status {status} {ua or ''}"),
+        "extra_json": json.dumps({"method": method, "status": status, "referer": referer, "user_agent": ua}),
+    }
+
+
+def detect_source_type(sample_lines: list[str]) -> str:
+    """Heuristically detect log format from non-empty sample lines."""
+    for raw in sample_lines:
+        s = raw.strip()
+        if not s:
+            continue
+        if s.startswith("{") and s.endswith("}"):
+            return "app_jsonl"
+        if NGINX_COMBINED_RE.match(s):
+            return "nginx_access"
+        if "," in s and not re.match(r"^[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}", s):
+            return "generic_csv"
+        return "syslog_linux"
+    return "syslog_linux"
+
+
 # -----------------------------------------------------------------------------
 # Parser Registry
 # -----------------------------------------------------------------------------
@@ -343,6 +463,7 @@ PARSER_REGISTRY: Dict[str, Callable[[str, int], Dict[str, Any]]] = {
     "auth_log": parse_syslog_linux,
     "app_jsonl": parse_app_jsonl,
     "generic_csv": parse_generic_csv,
+    "nginx_access": parse_nginx_access,
 }
 
 
