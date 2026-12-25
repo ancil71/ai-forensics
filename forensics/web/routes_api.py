@@ -37,6 +37,7 @@ from werkzeug.utils import secure_filename
 
 from forensics.config import resolve_path
 from forensics.ingest.ingester import ingest_file
+from forensics.ingest.live_collector import capture_windows_event_logs, ingest_local_path
 from forensics.reconstruct.attack_graph import build_attack_graph
 from forensics.web.auth import login_required, role_required
 from forensics.web.queries import resolve_case_and_run
@@ -746,6 +747,104 @@ def delete_case_route(case_id: str):
         if session.get("active_case_id") == case_id:
             session.pop("active_case_id", None)
         return jsonify({"success": True, "deleted_case": case_id})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@api_bp.route("/live/windows", methods=["POST"])
+@login_required
+@role_required(["investigator", "admin"])
+def capture_live_windows():
+    """Capture real Windows Event Logs from this machine and analyze them with LogDLR."""
+    repo = _get_repo()
+    cfg = _get_cfg()
+    data = request.get_json(silent=True) or {}
+
+    channels = data.get("channels") or None
+    max_events = int(data.get("max_events", 150))
+    case_id = (data.get("case_id") or "").strip() or None
+    model_choice = data.get("model_choice", "logdlr")
+    auto_run = bool(data.get("auto_run", True))
+    actor = session.get("username", "investigator")
+    raw_dir = resolve_path(cfg, "raw_data") if cfg and "paths" in cfg else Path("data/raw")
+
+    try:
+        if case_id:
+            delete_case_completely(repo, case_id)
+        cap = capture_windows_event_logs(
+            channels=channels,
+            max_events=max_events,
+            case_id=case_id,
+            db_repo=repo,
+            raw_dir=raw_dir,
+        )
+        final_case = cap["case_id"]
+        session["active_case_id"] = final_case
+
+        if not auto_run:
+            return jsonify({"success": True, "capture": cap})
+
+        job_id = start_background_run(
+            case_id=final_case,
+            db_repo=repo,
+            cfg=cfg,
+            model_choice=model_choice,
+            embed_mode="fast",
+            replace_previous=True,
+            actor=actor,
+        )
+        return jsonify({"success": True, "case_id": final_case, "capture": cap, "job_id": job_id}), 202
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@api_bp.route("/live/path", methods=["POST"])
+@login_required
+@role_required(["investigator", "admin"])
+def ingest_from_local_path():
+    """Ingest real log file(s) from a local disk path and optionally run LogDLR."""
+    repo = _get_repo()
+    cfg = _get_cfg()
+    data = request.get_json(silent=True) or {}
+
+    local_path = (data.get("path") or "").strip()
+    case_id = (data.get("case_id") or "").strip()
+    source_type = (data.get("source_type") or "auto").strip()
+    system_name = (data.get("system_name") or "").strip() or None
+    model_choice = data.get("model_choice", "logdlr")
+    auto_run = bool(data.get("auto_run", True))
+    actor = session.get("username", "investigator")
+
+    if not local_path or not case_id:
+        return jsonify({"error": "Both 'path' and 'case_id' are required"}), 400
+
+    raw_dir = resolve_path(cfg, "raw_data") if cfg and "paths" in cfg else Path("data/raw")
+    try:
+        res = ingest_local_path(
+            target_path=local_path,
+            case_id=case_id,
+            db_repo=repo,
+            source_type=source_type,
+            system_name=system_name,
+            raw_dir=raw_dir,
+        )
+        session["active_case_id"] = case_id
+
+        if not auto_run:
+            return jsonify({"success": True, "ingest": res})
+
+        job_id = start_background_run(
+            case_id=case_id,
+            db_repo=repo,
+            cfg=cfg,
+            model_choice=model_choice,
+            embed_mode="fast",
+            replace_previous=True,
+            actor=actor,
+        )
+        return jsonify({"success": True, "case_id": case_id, "ingest": res, "job_id": job_id}), 202
+    except FileNotFoundError as fnf:
+        return jsonify({"error": str(fnf)}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

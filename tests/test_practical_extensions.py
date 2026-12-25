@@ -128,3 +128,29 @@ def test_web_upload_live_run_and_deduplication(tmp_path):
     assert w_res.status_code == 200
     assert w_res.get_json()["result"]["incidents_created"] >= 1
 
+    # 6. Local disk path ingestion endpoint + Windows OS rule coverage
+    local_log = tmp_path / "real_app.jsonl"
+    local_log.write_text(
+        "\n".join([
+            json.dumps({"timestamp": "2026-12-26T01:00:00Z", "host": "MY-PC", "event_type": "WIN_ERROR", "message": "[EventID=1000][Error] Application Error: crash"})
+            for _ in range(12)
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    path_res = client.post(
+        "/api/live/path",
+        data=json.dumps({"path": str(local_log), "case_id": "local_disk_case", "auto_run": False}),
+        content_type="application/json",
+    )
+    assert path_res.status_code == 200
+    assert path_res.get_json()["ingest"]["total_lines"] == 12
+
+    win_hits = RuleEngine().evaluate_event({
+        "event_type": "WIN_ERROR",
+        "host": "MY-PC",
+        "raw_log": "[EventID=1000][Error] Application Error",
+        "clean_message": "eventid error application error",
+        "ts": "2026-12-26T01:00:00Z",
+    })
+    assert any(h.rule_id == "WINDOWS_CRITICAL_ERROR" for h in win_hits)
+

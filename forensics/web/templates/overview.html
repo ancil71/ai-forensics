@@ -22,7 +22,7 @@
         &#9654; Re-Run LogDLR Analysis
       </button>
     {% endif %}
-    <a href="{{ url_for('views.evidence') }}" class="btn btn-primary">+ Upload Real Logs / Scenarios</a>
+    <a href="{{ url_for('views.evidence') }}" class="btn btn-primary">+ Capture / Import Real Logs</a>
   </div>
 </div>
 
@@ -186,7 +186,7 @@
       {% else %}
       <tr>
         <td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">
-          No incidents reconstructed yet. Upload logs or load a practical scenario on the Evidence page.
+          No incidents reconstructed yet. Capture this PC's logs or import a real log file on the Evidence page.
         </td>
       </tr>
       {% endfor %}

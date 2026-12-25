@@ -107,6 +107,21 @@ HIGH_RISK_ACTION_PATTERNS = [
     re.compile(r"\b(?:bulk_export|wire_transfer|high_value_transfer|mfa_disabled|api_key_created|role_changed|chargeback|unauthorized_chart_access)\b", re.IGNORECASE),
 ]
 
+# Real Windows Event Log critical / security patterns
+WINDOWS_ERROR_PATTERNS = [
+    re.compile(r"\[Level=(?:Error|Critical)\]|\[(?:Error|Critical)\]", re.IGNORECASE),
+    re.compile(r"\[EventID=(?:41|1000|1001|6008|7031|7034)\]", re.IGNORECASE),
+]
+
+WINDOWS_DEFENDER_ALERT_PATTERNS = [
+    re.compile(r"\[EventID=(?:1116|1117|1118|1119|5001|5007)\]", re.IGNORECASE),
+    re.compile(r"threat detected|malware|trojan|ransomware|real-time protection.*disabled", re.IGNORECASE),
+]
+
+POWERSHELL_SUSPICIOUS_PATTERNS = [
+    re.compile(r"(?:-enc\b|-encodedcommand\b|FromBase64String|DownloadString|Invoke-Expression|\bIEX\s*\(|Bypass\s+-Scope)", re.IGNORECASE),
+]
+
 
 RFC1918_NETWORKS = [
     ipaddress.ip_network("10.0.0.0/8"),
@@ -446,6 +461,42 @@ class RuleEngine:
                     description="High-risk account, financial, or bulk-export operation",
                     weight=0.80,
                     details=f"Sensitive action flagged for user={user}: '{combined_text[:70]}'",
+                    is_high_weight=True,
+                )
+            )
+
+        # -------------------------------------------------------------
+        # Rule 14: WINDOWS_CRITICAL_ERROR / DEFENDER / POWERSHELL (Real OS Logs)
+        # -------------------------------------------------------------
+        if event_type in ("WIN_ERROR", "WIN_CRITICAL") or any(p.search(combined_text) for p in WINDOWS_ERROR_PATTERNS):
+            hits.append(
+                RuleHit(
+                    rule_id="WINDOWS_CRITICAL_ERROR",
+                    description="Windows OS or application error/crash event",
+                    weight=0.65,
+                    details=f"Windows Error/Critical event on host={host_key}: '{combined_text[:80]}'",
+                    is_high_weight=False,
+                )
+            )
+
+        if any(p.search(combined_text) for p in WINDOWS_DEFENDER_ALERT_PATTERNS):
+            hits.append(
+                RuleHit(
+                    rule_id="WINDOWS_DEFENDER_ALERT",
+                    description="Windows Defender threat detection or protection change",
+                    weight=0.90,
+                    details=f"Defender security event: '{combined_text[:80]}'",
+                    is_high_weight=True,
+                )
+            )
+
+        if any(p.search(combined_text) for p in POWERSHELL_SUSPICIOUS_PATTERNS):
+            hits.append(
+                RuleHit(
+                    rule_id="POWERSHELL_SUSPICIOUS",
+                    description="Suspicious PowerShell execution pattern (encoded/download/bypass)",
+                    weight=0.85,
+                    details=f"PowerShell pattern detected: '{combined_text[:80]}'",
                     is_high_weight=True,
                 )
             )
