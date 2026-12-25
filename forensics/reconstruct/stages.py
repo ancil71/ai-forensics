@@ -51,7 +51,7 @@ STAGE_TAXONOMY: List[Dict[str, Any]] = [
         "rank": 3,
         "event_types": {"COMMAND_EXEC"},
         "rule_ids": {"DISCOVERY_COMMAND"},
-        "keywords": ["whoami", "net user", "systeminfo", "ipconfig", "ifconfig", "id", "ls -", "dir /"],
+        "keywords": ["whoami", "net user", "systeminfo", "ipconfig", "ifconfig", "ls -", "dir /"],
     },
     {
         "name": "collection",

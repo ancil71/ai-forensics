@@ -171,12 +171,13 @@
   }
 
   function captureLiveWindows() {
+    const btn = document.getElementById("liveCaptureBtn");
+    if (btn.disabled) return;
     const channels = Array.from(document.querySelectorAll(".win-ch:checked")).map(c => c.value);
     if (!channels.length) { alert("Select at least one Windows Event Log channel."); return; }
 
     const caseId = document.getElementById("liveCaseId").value.trim() || "this_pc_live";
     const maxEvents = parseInt(document.getElementById("liveMaxEvents").value, 10) || 200;
-    const btn = document.getElementById("liveCaptureBtn");
     const orig = btn.innerText;
 
     btn.disabled = true;
@@ -207,11 +208,12 @@
 
   function handleUploadAndAnalyze(evt) {
     evt.preventDefault();
+    const btn = document.getElementById("uploadBtn");
+    if (btn.disabled) return;
     const fileInput = document.getElementById("evidenceFile");
     const localPath = document.getElementById("localPathInput").value.trim();
     const caseId = document.getElementById("caseId").value.trim();
     const systemName = document.getElementById("systemName").value.trim() || "Target-Host";
-    const btn = document.getElementById("uploadBtn");
     const orig = btn.innerText;
 
     if (!fileInput.files.length && !localPath) {

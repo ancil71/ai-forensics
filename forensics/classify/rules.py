@@ -64,7 +64,8 @@ SENSITIVE_PATH_PATTERNS = [
 
 # Discovery commands pattern (PRD §6)
 DISCOVERY_COMMAND_PATTERNS = [
-    re.compile(r"\b(whoami|id|uname\s+-a|hostname)\b", re.IGNORECASE),
+    re.compile(r"\b(whoami|uname\s+-a)\b", re.IGNORECASE),
+    re.compile(r"(?:^|[;\s|&])(?:id|hostname)(?:\s+-[a-zA-Z]+)?(?:\s|$|;|&)", re.IGNORECASE),
     re.compile(r"\b(net\s+user|net\s+group|net\s+localgroup)\b", re.IGNORECASE),
     re.compile(r"\b(systeminfo|ipconfig|ifconfig|route\s+print)\b", re.IGNORECASE),
     re.compile(r"\b(ls\s+-la?R?|dir\s+/[sS])\b", re.IGNORECASE),
@@ -109,12 +110,11 @@ HIGH_RISK_ACTION_PATTERNS = [
 
 # Real Windows Event Log critical / security patterns
 WINDOWS_ERROR_PATTERNS = [
-    re.compile(r"\[Level=(?:Error|Critical)\]|\[(?:Error|Critical)\]", re.IGNORECASE),
-    re.compile(r"\[EventID=(?:41|1000|1001|6008|7031|7034)\]", re.IGNORECASE),
+    re.compile(r"\[Level=(?:Error|Critical)\]", re.IGNORECASE),
 ]
 
 WINDOWS_DEFENDER_ALERT_PATTERNS = [
-    re.compile(r"\[EventID=(?:1116|1117|1118|1119|5001|5007)\]", re.IGNORECASE),
+    re.compile(r"\[EventID=(?:1116|1117|1118|1119|5001)\]", re.IGNORECASE),
     re.compile(r"\b(?:threat detected|has detected malware|trojan detected|ransomware detected|real-time protection has been disabled)\b", re.IGNORECASE),
 ]
 

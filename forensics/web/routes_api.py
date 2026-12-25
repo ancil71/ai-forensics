@@ -42,6 +42,7 @@ from forensics.reconstruct.attack_graph import build_attack_graph
 from forensics.web.auth import login_required, role_required
 from forensics.web.queries import resolve_case_and_run
 from forensics.web.runner import (
+    _DB_WRITE_LOCK,
     delete_case_completely,
     execute_case_pipeline,
     get_run_job,
@@ -769,17 +770,18 @@ def capture_live_windows():
     raw_dir = resolve_path(cfg, "raw_data") if cfg and "paths" in cfg else Path("data/raw")
 
     try:
-        if case_id:
-            delete_case_completely(repo, case_id)
-        cap = capture_windows_event_logs(
-            channels=channels,
-            max_events=max_events,
-            case_id=case_id,
-            db_repo=repo,
-            raw_dir=raw_dir,
-        )
-        final_case = cap["case_id"]
-        session["active_case_id"] = final_case
+        with _DB_WRITE_LOCK:
+            if case_id:
+                delete_case_completely(repo, case_id)
+            cap = capture_windows_event_logs(
+                channels=channels,
+                max_events=max_events,
+                case_id=case_id,
+                db_repo=repo,
+                raw_dir=raw_dir,
+            )
+            final_case = cap["case_id"]
+            session["active_case_id"] = final_case
 
         if not auto_run:
             return jsonify({"success": True, "capture": cap})
