@@ -54,6 +54,7 @@ def create_app(
         SESSION_COOKIE_SECURE=False,  # Localhost HTTP
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
         MAX_CONTENT_LENGTH=100 * 1024 * 1024,  # 100 MB upload limit
+        TEMPLATES_AUTO_RELOAD=True,
         FORENSICS_CONFIG=config,
     )
 
