@@ -438,6 +438,71 @@ def parse_nginx_access(line: str, line_no: int) -> Dict[str, Any]:
     }
 
 
+GENERIC_TS_LOG_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2})(?:[.,]\d+)?\s*[,|\s]\s*(Info|Information|Warn|Warning|Error|Critical|Fatal|Debug)?\s*[:-]?\s*(.*)$",
+    re.IGNORECASE,
+)
+
+
+def parse_generic_log(line: str, line_no: int) -> Dict[str, Any]:
+    """Parse generic YYYY-MM-DD HH:MM:SS timestamped logs (Windows DISM/CBS, Python/Java logs)."""
+    raw_sha = sha256_line(line)
+    m = GENERIC_TS_LOG_RE.match(line.strip())
+    if not m:
+        ts_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "raw_line_no": line_no,
+            "raw_log": line,
+            "raw_sha256": raw_sha,
+            "ts_original": "",
+            "ts_utc": ts_utc,
+            "host": None,
+            "user": None,
+            "src_ip": None,
+            "dst_ip": None,
+            "dst_port": None,
+            "process": None,
+            "file_path": None,
+            "event_type": "OTHER",
+            "bytes": None,
+            "message": line,
+            "clean_message": clean_log_message(line),
+            "extra_json": None,
+        }
+
+    ts_part, level_part, msg = m.groups()
+    dt = parse_timestamp_iso(ts_part.replace(" ", "T"))
+    ts_utc = dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lvl = (level_part or "INFO").upper()
+    if lvl in ("ERROR", "CRITICAL", "FATAL"):
+        event_type = "WIN_ERROR"
+    elif lvl in ("WARN", "WARNING"):
+        event_type = "WIN_WARNING"
+    else:
+        event_type = map_event_type(msg)
+
+    ips = IPV4_RE.findall(msg)
+    return {
+        "raw_line_no": line_no,
+        "raw_log": line,
+        "raw_sha256": raw_sha,
+        "ts_original": ts_part,
+        "ts_utc": ts_utc,
+        "host": "local-host",
+        "user": None,
+        "src_ip": ips[0] if ips else None,
+        "dst_ip": ips[1] if len(ips) > 1 else None,
+        "dst_port": None,
+        "process": msg.split()[0][:32] if msg else None,
+        "file_path": None,
+        "event_type": event_type,
+        "bytes": None,
+        "message": msg.strip(),
+        "clean_message": clean_log_message(msg),
+        "extra_json": json.dumps({"level": lvl}),
+    }
+
+
 def detect_source_type(sample_lines: list[str]) -> str:
     """Heuristically detect log format from non-empty sample lines."""
     for raw in sample_lines:
@@ -448,6 +513,8 @@ def detect_source_type(sample_lines: list[str]) -> str:
             return "app_jsonl"
         if NGINX_COMBINED_RE.match(s):
             return "nginx_access"
+        if GENERIC_TS_LOG_RE.match(s):
+            return "generic_log"
         if "," in s and not re.match(r"^[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}", s):
             return "generic_csv"
         return "syslog_linux"
@@ -464,6 +531,7 @@ PARSER_REGISTRY: Dict[str, Callable[[str, int], Dict[str, Any]]] = {
     "app_jsonl": parse_app_jsonl,
     "generic_csv": parse_generic_csv,
     "nginx_access": parse_nginx_access,
+    "generic_log": parse_generic_log,
 }
 
 
