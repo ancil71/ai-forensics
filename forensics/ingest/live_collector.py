@@ -212,3 +212,35 @@ def ingest_local_path(
         "total_lines": total_lines,
         "sources": ingested,
     }
+
+
+def discover_real_local_logs() -> List[Dict[str, str]]:
+    """Return real log files/folders that currently exist on this machine."""
+    candidates = [
+        ("Windows DISM Log", Path(r"C:\Windows\Logs\DISM\dism.log")),
+        ("Windows CBS Servicing Log", Path(r"C:\Windows\Logs\CBS\CBS.log")),
+        ("IIS Web Logs Folder", Path(r"C:\inetpub\logs\LogFiles")),
+        ("Nginx Logs Folder", Path(r"C:\nginx\logs")),
+        ("Linux Auth Log", Path("/var/log/auth.log")),
+        ("Linux Syslog", Path("/var/log/syslog")),
+        ("Antigravity CLI Log", Path.home() / ".gemini" / "antigravity" / "cli.log"),
+    ]
+    live_root = Path("data/raw/_live")
+    if live_root.is_dir():
+        for f in sorted(live_root.rglob("*.jsonl"))[:6]:
+            candidates.append((f"Captured ({f.parent.name}): {f.name}", f.resolve()))
+
+    found: List[Dict[str, str]] = []
+    seen: set[str] = set()
+    for label, p in candidates:
+        try:
+            if p.exists():
+                resolved = str(p.resolve())
+                if resolved in seen:
+                    continue
+                seen.add(resolved)
+                size_kb = f"{p.stat().st_size // 1024} KB" if p.is_file() else "Folder"
+                found.append({"label": f"{label} ({size_kb})", "path": resolved})
+        except OSError:
+            continue
+    return found

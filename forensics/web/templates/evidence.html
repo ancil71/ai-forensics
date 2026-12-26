@@ -76,13 +76,25 @@
       </div>
 
       <div style="margin-bottom:12px;">
-        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Upload Log File</label>
-        <input type="file" id="evidenceFile" name="file" class="form-control" style="width:100%;">
+        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Upload Log File (Browse PC)</label>
+        <input type="file" id="evidenceFile" name="file" class="form-control" style="width:100%;" onchange="onUploadFileSelected(this)">
       </div>
 
+      {% if local_paths %}
+      <div style="margin-bottom:10px;">
+        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Or Pick a Detected Log on This PC (Auto-Fills Path)</label>
+        <select id="detectedPathSelect" class="form-control" style="width:100%;" onchange="onDetectedPathPicked(this)">
+          <option value="">-- Select a detected log file/folder --</option>
+          {% for lp in local_paths %}
+          <option value="{{ lp.path }}">{{ lp.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
+
       <div style="margin-bottom:14px;">
-        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Or Local File / Folder Path on Disk</label>
-        <input type="text" id="localPathInput" class="form-control" placeholder="e.g. C:\nginx\logs\access.log or C:\app\logs" style="width:100%;">
+        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Selected Disk Path</label>
+        <input type="text" id="localPathInput" class="form-control" placeholder="Auto-filled from dropdown above, or paste any path" style="width:100%;">
       </div>
 
       <input type="hidden" id="sourceType" name="source_type" value="auto">
@@ -145,6 +157,29 @@
 
 {% block scripts %}
 <script>
+  function slugifyCase(name) {
+    return (name || "server_logs").replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase() || "server_logs";
+  }
+
+  function onDetectedPathPicked(sel) {
+    const val = sel.value || "";
+    document.getElementById("localPathInput").value = val;
+    if (val) {
+      document.getElementById("evidenceFile").value = "";
+      const base = val.split(/[\\/]/).pop();
+      document.getElementById("caseId").value = slugifyCase(base);
+    }
+  }
+
+  function onUploadFileSelected(input) {
+    if (input.files && input.files.length > 0) {
+      document.getElementById("localPathInput").value = "";
+      const sel = document.getElementById("detectedPathSelect");
+      if (sel) sel.value = "";
+      document.getElementById("caseId").value = slugifyCase(input.files[0].name);
+    }
+  }
+
   function showProgress(stage, pct) {
     document.getElementById("runProgressWrap").style.display = "block";
     document.getElementById("runStageText").innerText = stage;

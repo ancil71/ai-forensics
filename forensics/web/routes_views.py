@@ -33,6 +33,7 @@ from flask import (
 from werkzeug.security import check_password_hash
 
 from forensics.web.auth import login_required, role_required
+from forensics.ingest.live_collector import discover_real_local_logs
 from forensics.web.queries import get_case_analytics, resolve_case_and_run
 
 views_bp = Blueprint("views", __name__)
@@ -562,6 +563,7 @@ def evidence():
         sources=[dict(s) for s in sources],
         cases=ctx["cases"],
         active_case=ctx["active_case"],
+        local_paths=discover_real_local_logs(),
     )
 
 
