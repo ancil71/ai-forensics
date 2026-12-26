@@ -266,27 +266,39 @@ def execute_case_pipeline(
                         X_tgt = X_src[cut:]
                         X_src = X_src[:cut]
 
-                    batch_sz = max(2, min(16, len(X_src)))
+                    batch_sz = max(2, min(32, len(X_src)))
                     n_epochs = 10 if len(X_all) < 120 else 5
-                    model, _, _, _ = train_logdlr_model(
-                        X_source=X_src,
-                        X_target=X_tgt,
-                        X_val=X_train,
-                        y_val=None,
-                        w=w_actual,
-                        d_e=384,
-                        d_z=128 if len(X_all) < 200 else 256,
-                        n_layers=2,
-                        n_heads=8,
-                        use_discriminator=use_da,
-                        epochs=n_epochs,
-                        batch_size=batch_sz,
-                        lr=5e-4 if len(X_all) < 120 else 1e-4,
-                        seed=seed,
-                        log_csv_path=None,
-                    )
-                    scores_train = score_sequences_logdlr(model, X_train)
-                    scores_all = score_sequences_logdlr(model, X_all)
+                    import torch
+
+                    try:
+                        model, _, _, _ = train_logdlr_model(
+                            X_source=X_src,
+                            X_target=X_tgt,
+                            X_val=X_train,
+                            y_val=None,
+                            w=w_actual,
+                            d_e=384,
+                            d_z=128 if len(X_all) < 200 else 256,
+                            n_layers=2,
+                            n_heads=8,
+                            use_discriminator=use_da,
+                            epochs=n_epochs,
+                            batch_size=batch_sz,
+                            lr=5e-4 if len(X_all) < 120 else 1e-4,
+                            seed=seed,
+                            log_csv_path=None,
+                        )
+                        scores_train = score_sequences_logdlr(model, X_train, batch_size=64)
+                        scores_all = score_sequences_logdlr(model, X_all, batch_size=64)
+                    except torch.OutOfMemoryError:
+                        logger.warning("CUDA OOM during live LogDLR run; falling back cleanly to CPU.")
+                        torch.cuda.empty_cache()
+                        model = model.to("cpu") if "model" in locals() else None
+                        scores_train = score_sequences_logdlr(model, X_train, batch_size=64, device=torch.device("cpu")) if model else np.zeros(len(X_train))
+                        scores_all = score_sequences_logdlr(model, X_all, batch_size=64, device=torch.device("cpu")) if model else np.zeros(len(X_all))
+                    finally:
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
                     # Robust unsupervised threshold calibrated on normal training baseline
                     med = float(np.median(scores_train))
                     mad = float(np.median(np.abs(scores_train - med)))

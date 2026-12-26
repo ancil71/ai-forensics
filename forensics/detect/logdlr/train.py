@@ -111,7 +111,19 @@ def train_logdlr_model(
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, drop_last=True)
 
-    val_tensor = torch.from_numpy(X_val).float().to(device)
+    val_dataset = TensorDataset(torch.from_numpy(X_val).float())
+    val_loader = DataLoader(val_dataset, batch_size=max(batch_size, 64), shuffle=False)
+
+    def _eval_val_scores() -> np.ndarray:
+        if len(X_val) == 0:
+            return np.empty((0,), dtype=np.float64)
+        model.eval()
+        chunks: List[np.ndarray] = []
+        with torch.no_grad():
+            for (vx,) in val_loader:
+                vx = vx.to(device)
+                chunks.append(model.compute_reconstruction_error(vx).cpu().numpy())
+        return np.concatenate(chunks, axis=0)
 
     optimizer = optim.Adam(model.parameters(), lr=lr)
     lr_scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs))
@@ -166,11 +178,9 @@ def train_logdlr_model(
 
         lr_scheduler.step()
 
-        # Validation loss on normal validation sequences
-        model.eval()
-        with torch.no_grad():
-            val_scores_t = model.compute_reconstruction_error(val_tensor)
-            val_loss = float(torch.mean(val_scores_t).cpu().item())
+        # Validation loss on normal validation sequences (batched to avoid GPU OOM)
+        val_epoch_scores = _eval_val_scores()
+        val_loss = float(np.mean(val_epoch_scores)) if len(val_epoch_scores) > 0 else 0.0
 
         avg_re = epoch_re / max(1, n_batches)
         avg_em = epoch_em / max(1, n_batches)
@@ -208,10 +218,10 @@ def train_logdlr_model(
             writer.writeheader()
             writer.writerows(history)
 
-    # Compute validation scores for threshold selection
-    model.eval()
-    with torch.no_grad():
-        val_re_scores = model.compute_reconstruction_error(val_tensor).cpu().numpy()
+    # Compute validation scores for threshold selection (batched)
+    val_re_scores = _eval_val_scores()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     threshold, th_method = choose_threshold(
         val_scores=val_re_scores,
