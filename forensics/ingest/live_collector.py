@@ -69,7 +69,7 @@ def capture_windows_event_logs(
             "@{N='lvl';E={$_.LevelDisplayName}}, "
             "@{N='prov';E={$_.ProviderName}}, "
             "@{N='host';E={$_.MachineName}}, "
-            "@{N='usr';E={if($_.UserId){$_.UserId.Value}else{$null}}}, "
+            "@{N='usr';E={if($_.UserId){try{$_.UserId.Translate([System.Security.Principal.NTAccount]).Value}catch{$_.UserId.Value}}else{$null}}}, "
             "@{N='msg';E={$_.Message}} | "
             "ConvertTo-Json -Compress"
         )

@@ -60,7 +60,11 @@ def _generate_title(events_data: List[Dict[str, Any]]) -> str:
     hosts = sorted({e.get("host") or "" for e in events_data if e.get("host")})[:2]
     users = sorted({e.get("user") or "" for e in events_data if e.get("user")})[:2]
 
-    stage_str = " -> ".join(stages) if stages else "Unknown activity"
+    if stages:
+        stage_str = " -> ".join(stages)
+    else:
+        ev_types = sorted({e.get("event_type") or "" for e in events_data if e.get("event_type")})[:2]
+        stage_str = " / ".join(ev_types) + " alerts" if ev_types else "Anomalous activity"
     host_str = f" on {', '.join(hosts)}" if hosts else ""
     user_str = f" by {', '.join(users)}" if users else ""
 
@@ -81,7 +85,11 @@ def _generate_summary(events_data: List[Dict[str, Any]], gaps: List[str]) -> str
     ext_ips = sorted({e.get("src_ip") or "" for e in events_data if e.get("src_ip") and _is_external_ip_rough(e.get("src_ip", ""))})[:2]
     n_events = len(events_data)
 
-    stage_desc = " and ".join(stages_present) if stages_present else "unclassified activity"
+    if stages_present:
+        stage_desc = " and ".join(stages_present)
+    else:
+        ev_types = sorted({e.get("event_type") or "" for e in events_data if e.get("event_type")})[:3]
+        stage_desc = ", ".join(ev_types) + " alerts" if ev_types else "correlated anomalous activity"
     host_desc = f"Host(s): {', '.join(hosts)}" if hosts else "Unknown host"
     user_desc = f"account(s) {', '.join(users)}" if users else "unknown accounts"
     ip_desc = f"external IP(s) {', '.join(ext_ips)} may be involved" if ext_ips else "no external IPs observed"

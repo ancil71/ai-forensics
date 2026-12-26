@@ -132,7 +132,7 @@ def classify_case_events(
         SELECT 
             e.event_id, e.ts_utc AS ts, e.host, e.process, e.user,
             e.src_ip, e.dst_ip, e.dst_port, e.bytes,
-            e.file_path AS path, e.event_type, e.raw_log, e.clean_message
+            e.file_path AS path, e.event_type, e.message, e.raw_log, e.clean_message
         FROM log_event e
         JOIN log_source s ON e.source_id = s.source_id
         WHERE s.case_id = ?

@@ -65,7 +65,6 @@ SENSITIVE_PATH_PATTERNS = [
 # Discovery commands pattern (PRD §6)
 DISCOVERY_COMMAND_PATTERNS = [
     re.compile(r"\b(whoami|uname\s+-a)\b", re.IGNORECASE),
-    re.compile(r"(?:^|[;\s|&])(?:id|hostname)(?:\s+-[a-zA-Z]+)?(?:\s|$|;|&)", re.IGNORECASE),
     re.compile(r"\b(net\s+user|net\s+group|net\s+localgroup)\b", re.IGNORECASE),
     re.compile(r"\b(systeminfo|ipconfig|ifconfig|route\s+print)\b", re.IGNORECASE),
     re.compile(r"\b(ls\s+-la?R?|dir\s+/[sS])\b", re.IGNORECASE),
@@ -204,9 +203,12 @@ class RuleEngine:
         hits: List[RuleHit] = []
 
         event_type = str(event.get("event_type") or "").upper()
+        msg_text = str(event.get("message") or "")
         raw_log = str(event.get("raw_log") or "")
         clean_msg = str(event.get("clean_message") or "")
-        combined_text = f"{raw_log} {clean_msg}"
+        # Prefer parsed message text so JSON wrapper keys never cause false regex hits or ugly details
+        primary_text = msg_text if msg_text else raw_log
+        combined_text = f"{primary_text} {clean_msg}".strip()
         user = event.get("user")
         src_ip = event.get("src_ip")
         path = str(event.get("path") or "")
@@ -394,14 +396,16 @@ class RuleEngine:
         # -------------------------------------------------------------
         # Rule 10: DISCOVERY_COMMAND
         # -------------------------------------------------------------
-        is_discovery = any(p.search(combined_text) for p in DISCOVERY_COMMAND_PATTERNS)
+        is_discovery = any(p.search(combined_text) for p in DISCOVERY_COMMAND_PATTERNS) or (
+            primary_text.strip().lower() in ("id", "hostname")
+        )
         if is_discovery:
             hits.append(
                 RuleHit(
                     rule_id="DISCOVERY_COMMAND",
                     description="Reconnaissance and host/domain discovery command executed",
                     weight=0.65,
-                    details=f"Discovery utility identified in command line: '{combined_text[:60]}'",
+                    details=f"Discovery utility identified in command line: '{primary_text[:70]}'",
                     is_high_weight=False,
                 )
             )
@@ -468,13 +472,24 @@ class RuleEngine:
         # -------------------------------------------------------------
         # Rule 14: WINDOWS_CRITICAL_ERROR / DEFENDER / POWERSHELL (Real OS Logs)
         # -------------------------------------------------------------
-        if event_type in ("WIN_ERROR", "WIN_CRITICAL") or any(p.search(combined_text) for p in WINDOWS_ERROR_PATTERNS):
+        is_benign_dcom = "EventID=10016" in combined_text
+        if (event_type in ("WIN_ERROR", "WIN_CRITICAL") or any(p.search(combined_text) for p in WINDOWS_ERROR_PATTERNS)) and not is_benign_dcom:
             hits.append(
                 RuleHit(
                     rule_id="WINDOWS_CRITICAL_ERROR",
                     description="Windows OS or application error/crash event",
-                    weight=0.65,
-                    details=f"Windows Error/Critical event on host={host_key}: '{combined_text[:80]}'",
+                    weight=0.70,
+                    details=f"Windows Error/Critical event on host={host_key}: '{primary_text[:80]}'",
+                    is_high_weight=True,
+                )
+            )
+        elif event_type == "WIN_WARNING" and not is_benign_dcom:
+            hits.append(
+                RuleHit(
+                    rule_id="WINDOWS_WARNING_EVENT",
+                    description="Windows service or PowerShell warning event",
+                    weight=0.55,
+                    details=f"Windows Warning on host={host_key}: '{primary_text[:80]}'",
                     is_high_weight=False,
                 )
             )
@@ -485,7 +500,7 @@ class RuleEngine:
                     rule_id="WINDOWS_DEFENDER_ALERT",
                     description="Windows Defender threat detection or protection change",
                     weight=0.90,
-                    details=f"Defender security event: '{combined_text[:80]}'",
+                    details=f"Defender security event: '{primary_text[:80]}'",
                     is_high_weight=True,
                 )
             )
@@ -496,7 +511,7 @@ class RuleEngine:
                     rule_id="POWERSHELL_SUSPICIOUS",
                     description="Suspicious PowerShell execution pattern (encoded/download/bypass)",
                     weight=0.85,
-                    details=f"PowerShell pattern detected: '{combined_text[:80]}'",
+                    details=f"PowerShell pattern detected: '{primary_text[:80]}'",
                     is_high_weight=True,
                 )
             )
