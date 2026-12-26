@@ -6,85 +6,42 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Evidence Ingestion &amp; Preservation</h1>
-    <p class="page-subtitle">Capture live logs directly from this machine or ingest real log files from disk with SHA-256 preservation.</p>
+    <p class="page-subtitle">Choose one option below: scan this PC's live Windows logs, or analyze a log file.</p>
   </div>
 </div>
 
 <div class="card-grid" style="grid-template-columns: 1fr 1fr; margin-bottom:24px;">
-  <!-- Card 1: Real Live Windows Event Log Capture -->
-  <div class="glass-card" style="border-left:4px solid var(--accent-cyan);">
-    <div style="font-weight:700; color:#fff; font-size:15px; margin-bottom:4px;">Live Machine Capture (Real Windows Event Logs)</div>
-    <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
-      Reads actual OS, Application, PowerShell, and Defender logs from this PC right now — no synthetic data.
-    </p>
-
-    <div style="display:flex; gap:12px; margin-bottom:12px;">
-      <div style="flex:1;">
-        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Case Name</label>
-        <input type="text" id="liveCaseId" class="form-control" value="this_pc_live" style="width:100%;">
-      </div>
-      <div style="width:130px;">
-        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Events / Channel</label>
-        <select id="liveMaxEvents" class="form-control" style="width:100%;">
-          <option value="100">100</option>
-          <option value="200" selected>200</option>
-          <option value="500">500</option>
-        </select>
-      </div>
+  <!-- Option 1: 1-Click Live PC Scan -->
+  <div class="glass-card" style="border-left:4px solid var(--accent-cyan); display:flex; flex-direction:column; justify-content:space-between;">
+    <div>
+      <div style="font-weight:700; color:#fff; font-size:16px; margin-bottom:6px;">1. Scan This PC (Live Logs)</div>
+      <p style="font-size:13px; color:var(--text-muted); margin-bottom:18px; line-height:1.5;">
+        Reads the latest real events from your Windows <strong>System</strong>, <strong>Application</strong>, <strong>PowerShell</strong>, and <strong>Defender</strong> logs and analyzes them with LogDLR.
+      </p>
     </div>
-
-    <div style="display:flex; flex-wrap:wrap; gap:12px; margin-bottom:16px; font-size:12px; color:#dbe4f3;">
-      <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
-        <input type="checkbox" class="win-ch" value="System" checked> System
-      </label>
-      <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
-        <input type="checkbox" class="win-ch" value="Application" checked> Application
-      </label>
-      <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
-        <input type="checkbox" class="win-ch" value="Microsoft-Windows-PowerShell/Operational" checked> PowerShell
-      </label>
-      <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
-        <input type="checkbox" class="win-ch" value="Microsoft-Windows-Windows Defender/Operational" checked> Defender
-      </label>
-      <label style="display:flex; align-items:center; gap:5px; cursor:pointer;" title="Requires running server as Administrator">
-        <input type="checkbox" class="win-ch" value="Security"> Security (Admin)
-      </label>
+    <div>
+      <button type="button" id="liveCaptureBtn" class="btn btn-primary" onclick="captureLiveWindows()" style="width:100%; justify-content:center; padding:10px 16px;">
+        &#9654; Scan This PC Now
+      </button>
     </div>
-
-    <button type="button" id="liveCaptureBtn" class="btn btn-primary" onclick="captureLiveWindows()">
-      &#9654; Capture &amp; Analyze This PC
-    </button>
   </div>
 
-  <!-- Card 2: Upload File or Point to Local Path -->
-  <div class="glass-card">
-    <div style="font-weight:700; color:#fff; font-size:15px; margin-bottom:4px;">Import Real Log File or Disk Path</div>
-    <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">
-      Supports Linux syslog/auth, Nginx/Apache access, JSONL, and CSV logs (format auto-detected).
-    </p>
+  <!-- Option 2: 1-Click File or Quick-Pick Analysis -->
+  <div class="glass-card" style="border-left:4px solid var(--sev-low); display:flex; flex-direction:column; justify-content:space-between;">
+    <div>
+      <div style="font-weight:700; color:#fff; font-size:16px; margin-bottom:6px;">2. Analyze a Log File</div>
+      <p style="font-size:13px; color:var(--text-muted); margin-bottom:14px;">
+        Pick any <code>.log</code>, <code>.jsonl</code>, or <code>.csv</code> file from your PC, or choose a Windows log from the list:
+      </p>
 
-    <form id="evidenceForm" onsubmit="handleUploadAndAnalyze(event)" enctype="multipart/form-data">
-      <div style="display:flex; gap:12px; margin-bottom:12px;">
-        <div style="flex:1;">
-          <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Case Name</label>
-          <input type="text" id="caseId" name="case_id" class="form-control" value="server_logs" style="width:100%;" required>
-        </div>
-        <div style="flex:1;">
-          <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">System Name</label>
-          <input type="text" id="systemName" name="system_name" class="form-control" value="Target-Host" style="width:100%;">
-        </div>
-      </div>
-
-      <div style="margin-bottom:12px;">
-        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Upload Log File (Browse PC)</label>
-        <input type="file" id="evidenceFile" name="file" class="form-control" style="width:100%;" onchange="onUploadFileSelected(this)">
+      <div style="margin-bottom:10px;">
+        <input type="file" id="evidenceFile" class="form-control" style="width:100%;" onchange="onFileChosen(this)">
       </div>
 
       {% if local_paths %}
-      <div style="margin-bottom:10px;">
-        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Or Pick a Detected Log on This PC (Auto-Fills Path)</label>
-        <select id="detectedPathSelect" class="form-control" style="width:100%;" onchange="onDetectedPathPicked(this)">
-          <option value="">-- Select a detected log file/folder --</option>
+      <div style="margin-bottom:12px;">
+        <select id="detectedPathSelect" class="form-control" style="width:100%;" onchange="onPathChosen(this)">
+          <option value="">-- Or quick-pick a log already on this PC --</option>
           {% for lp in local_paths %}
           <option value="{{ lp.path }}">{{ lp.label }}</option>
           {% endfor %}
@@ -92,17 +49,14 @@
       </div>
       {% endif %}
 
-      <div style="margin-bottom:14px;">
-        <label style="display:block; font-size:11px; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase;">Selected Disk Path</label>
-        <input type="text" id="localPathInput" class="form-control" placeholder="Auto-filled from dropdown above, or paste any path" style="width:100%;">
-      </div>
+      <div id="selectedStatus" style="font-size:12px; color:var(--accent-cyan); margin-bottom:12px; min-height:18px;"></div>
+    </div>
 
-      <input type="hidden" id="sourceType" name="source_type" value="auto">
-
-      <button type="submit" id="uploadBtn" class="btn btn-success">
-        &#x1F4E5; Ingest &amp; Analyze Logs
+    <div>
+      <button type="button" id="uploadBtn" class="btn btn-success" onclick="analyzeChosenSource()" style="width:100%; justify-content:center; padding:10px 16px;">
+        &#9654; Analyze Selected File
       </button>
-    </form>
+    </div>
   </div>
 </div>
 
@@ -115,18 +69,17 @@
   <div class="progress-track"><div id="runProgressBar" class="progress-fill"></div></div>
 </div>
 
-<!-- Existing Evidence Sources Table -->
+<!-- Already Imported Logs -->
 <div class="table-container">
   <div style="padding:14px 20px; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
-    <div style="font-weight:700; color:#fff; font-size:14px;">Preserved Evidence Files</div>
+    <div style="font-weight:700; color:#fff; font-size:14px;">Imported Log Sources</div>
     <span style="font-size:12px; color:var(--text-muted);">{{ sources|length }} file(s)</span>
   </div>
   <table class="data-table">
     <thead>
       <tr>
         <th>Case</th>
-        <th>System</th>
-        <th>Format</th>
+        <th>Source</th>
         <th>File Name</th>
         <th>Events</th>
         <th>SHA-256</th>
@@ -138,7 +91,6 @@
       <tr>
         <td><a href="{{ url_for('views.overview', case_id=s.case_id) }}" style="color:var(--accent-cyan); text-decoration:none; font-weight:600;">{{ s.case_id }}</a></td>
         <td><strong>{{ s.system_name }}</strong></td>
-        <td><span class="badge badge-proposed">{{ s.source_type }}</span></td>
         <td>{{ s.file_name }}</td>
         <td>{{ "{:,}".format(s.event_count or 0) }}</td>
         <td><code style="font-size:11px;">{{ s.file_sha256[:12] }}...</code></td>
@@ -148,7 +100,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">No evidence files imported yet. Click "Capture &amp; Analyze This PC" or import a log file above.</td></tr>
+      <tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:24px;">No logs imported yet. Click "Scan This PC Now" above to begin.</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -157,26 +109,34 @@
 
 {% block scripts %}
 <script>
+  let selectedDiskPath = "";
+
   function slugifyCase(name) {
-    return (name || "server_logs").replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase() || "server_logs";
+    return (name || "uploaded_logs").replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase() || "uploaded_logs";
   }
 
-  function onDetectedPathPicked(sel) {
-    const val = sel.value || "";
-    document.getElementById("localPathInput").value = val;
-    if (val) {
-      document.getElementById("evidenceFile").value = "";
-      const base = val.split(/[\\/]/).pop();
-      document.getElementById("caseId").value = slugifyCase(base);
+  function onFileChosen(input) {
+    const status = document.getElementById("selectedStatus");
+    const sel = document.getElementById("detectedPathSelect");
+    if (input.files && input.files.length > 0) {
+      selectedDiskPath = "";
+      if (sel) sel.value = "";
+      status.innerText = "Ready to upload: " + input.files[0].name;
+    } else {
+      status.innerText = "";
     }
   }
 
-  function onUploadFileSelected(input) {
-    if (input.files && input.files.length > 0) {
-      document.getElementById("localPathInput").value = "";
-      const sel = document.getElementById("detectedPathSelect");
-      if (sel) sel.value = "";
-      document.getElementById("caseId").value = slugifyCase(input.files[0].name);
+  function onPathChosen(sel) {
+    const status = document.getElementById("selectedStatus");
+    const fileInput = document.getElementById("evidenceFile");
+    if (sel.value) {
+      selectedDiskPath = sel.value;
+      fileInput.value = "";
+      status.innerText = "Ready from disk: " + sel.value;
+    } else {
+      selectedDiskPath = "";
+      status.innerText = "";
     }
   }
 
@@ -208,26 +168,21 @@
   function captureLiveWindows() {
     const btn = document.getElementById("liveCaptureBtn");
     if (btn.disabled) return;
-    const channels = Array.from(document.querySelectorAll(".win-ch:checked")).map(c => c.value);
-    if (!channels.length) { alert("Select at least one Windows Event Log channel."); return; }
-
-    const caseId = document.getElementById("liveCaseId").value.trim() || "this_pc_live";
-    const maxEvents = parseInt(document.getElementById("liveMaxEvents").value, 10) || 200;
     const orig = btn.innerText;
 
     btn.disabled = true;
-    btn.innerText = "Capturing OS Logs...";
-    showProgress("Reading real Windows Event Logs from this machine...", 10);
+    btn.innerText = "Scanning PC...";
+    showProgress("Reading Windows Event Logs from this PC...", 10);
 
     fetch("{{ url_for('api.capture_live_windows') }}", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ case_id: caseId, channels: channels, max_events: maxEvents, auto_run: true })
+      body: JSON.stringify({ case_id: "this_pc_live", max_events: 200, auto_run: true })
     })
     .then(r => r.json())
     .then(data => {
       if (!data.success || !data.job_id) {
-        alert("Capture failed: " + (data.error || "Unknown error"));
+        alert("Scan failed: " + (data.error || "Unknown error"));
         btn.disabled = false;
         btn.innerText = orig;
         return;
@@ -241,35 +196,33 @@
     });
   }
 
-  function handleUploadAndAnalyze(evt) {
-    evt.preventDefault();
+  function analyzeChosenSource() {
     const btn = document.getElementById("uploadBtn");
     if (btn.disabled) return;
     const fileInput = document.getElementById("evidenceFile");
-    const localPath = document.getElementById("localPathInput").value.trim();
-    const caseId = document.getElementById("caseId").value.trim();
-    const systemName = document.getElementById("systemName").value.trim() || "Target-Host";
     const orig = btn.innerText;
 
-    if (!fileInput.files.length && !localPath) {
-      alert("Choose a file to upload or enter a local file/folder path on disk.");
+    if (!fileInput.files.length && !selectedDiskPath) {
+      alert("Please choose a file or pick a log from the dropdown first.");
       return;
     }
 
     btn.disabled = true;
-    btn.innerText = "Working...";
+    btn.innerText = "Analyzing...";
 
-    if (localPath) {
-      showProgress("Reading logs from " + localPath + "...", 15);
+    if (selectedDiskPath) {
+      const base = selectedDiskPath.split(/[\\/]/).pop();
+      const caseId = slugifyCase(base);
+      showProgress("Reading " + base + "...", 15);
       fetch("{{ url_for('api.ingest_from_local_path') }}", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: localPath, case_id: caseId, system_name: systemName, source_type: "auto", auto_run: true })
+        body: JSON.stringify({ path: selectedDiskPath, case_id: caseId, system_name: base, source_type: "auto", auto_run: true })
       })
       .then(r => r.json())
       .then(data => {
         if (!data.success || !data.job_id) {
-          alert("Path ingest failed: " + (data.error || "Unknown error"));
+          alert("Error: " + (data.error || "Unknown error"));
           btn.disabled = false;
           btn.innerText = orig;
           return;
@@ -284,8 +237,16 @@
       return;
     }
 
-    showProgress("Uploading & hashing log file...", 12);
-    const formData = new FormData(document.getElementById("evidenceForm"));
+    const file = fileInput.files[0];
+    const caseId = slugifyCase(file.name);
+    showProgress("Uploading & hashing " + file.name + "...", 12);
+
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("case_id", caseId);
+    formData.append("system_name", file.name);
+    formData.append("source_type", "auto");
+
     fetch("{{ url_for('api.upload_evidence') }}", { method: "POST", body: formData })
       .then(r => r.json())
       .then(data => {
